@@ -5,7 +5,7 @@
 
 数据来源：
   1. Claude Code 会话记录 (~/.claude/history.jsonl)
-  2. Codex 会话记录 (~/.codex/history.jsonl + session_index.jsonl)
+  2. Codex 会话记录 (~/.codex/sessions/**/rollout-*.jsonl，history.jsonl 补其缺)
   3. ZCode 会话记录 (~/.zcode/cli/rollout/model-io-sess_*.jsonl)
   4. Git 提交记录 (--repos 指定的目录树，默认 D:/runspace)
   5. 统计信息（条数、项目列表）
@@ -39,6 +39,11 @@ CLAUDE_HISTORY = Path.home() / ".claude" / "history.jsonl"
 CODEX_HISTORY = Path.home() / ".codex" / "history.jsonl"
 CODEX_SESSION_INDEX = Path.home() / ".codex" / "session_index.jsonl"
 CODEX_PROJECTS = Path.home() / ".codex" / "sessions"
+# rollout 的 role=user 记录里，content_item_kinds 以 "user." 开头才是用户输入，
+# 其余是 AGENTS.md、环境上下文、技能说明等注入
+CODEX_USER_KIND_PREFIX = "user."
+# 宿主续聊时注入的历史摘要，标记仍是 user.*，按正文前缀排除
+CODEX_INJECTED_PREFIXES = ("<claudian_recovery_history",)
 ZCODE_ROLLOUT = Path.home() / ".zcode" / "cli" / "rollout"
 ZCODE_CWD_RE = re.compile(r"Primary working directory: (.+)")
 DEFAULT_REPOS_ROOT = Path("D:/runspace")
@@ -146,17 +151,8 @@ def collect_claude(start_dt, end_dt):
 # 数据源 2：Codex 会话
 # ============================================================
 
-def collect_codex(start_dt, end_dt):
-    """~/.codex/history.jsonl(ts 秒) + session_index.jsonl(thread_name)。
-
-    返回 {项目名|session前8位: [{date, time, content, title}]}。
-    Codex history 无项目路径，项目归属由 Agent 结合内容判断或深挖 sessions/。
-    """
-    if not CODEX_HISTORY.exists():
-        log(f"Codex 历史不存在: {CODEX_HISTORY}")
-        return {}, set()
-
-    # 标题索引：session_id -> thread_name
+def _codex_titles():
+    """~/.codex/session_index.jsonl：session_id -> thread_name，重命名追加的行取最后一条。"""
     titles = {}
     if CODEX_SESSION_INDEX.exists():
         with open(CODEX_SESSION_INDEX, encoding="utf-8") as f:
@@ -167,52 +163,132 @@ def collect_codex(start_dt, end_dt):
                         titles[d["id"]] = d["thread_name"]
                 except Exception:
                     continue
+    return titles
 
+
+def _codex_entry(ts, text):
+    dt = datetime.fromtimestamp(ts)
+    return {
+        "date": dt.strftime("%Y-%m-%d"),
+        "time": dt.strftime("%H:%M"),
+        "content": text[:CONTENT_MAX_CHARS],
+    }
+
+
+def _is_codex_user_input(pl):
+    """role=user 的记录里，只有 content_item_kinds 含 user.* 的是用户输入。
+
+    AGENTS.md、环境上下文、技能说明等注入也以 role=user 落盘，各有自己的标记；
+    标记在 internal_chat_message_metadata_passthrough 里。
+    """
+    pt = pl.get("internal_chat_message_metadata_passthrough") or {}
+    return any(isinstance(k, str) and k.startswith(CODEX_USER_KIND_PREFIX)
+               for k in pt.get("content_item_kinds") or [])
+
+
+def collect_codex(start_dt, end_dt):
+    """Codex 会话：~/.codex/sessions/**/rollout-*.jsonl 为主，~/.codex/history.jsonl 补缺。
+
+    rollout 首行 session_meta 给出 id、cwd、source。并行子代理与审查线程文件
+    （source 为对象）复制了父会话全部历史，整文件跳过。闲置后的 rollout 会被
+    压缩成 .jsonl.zst，不读取只计数；history.jsonl 只记命令行/TUI 会话，
+    用来补这类已压缩的会话。
+
+    返回 ({session前8位: {items, cwd?, title?}}, {完整sid}, 周期内压缩文件数)。
+    """
+    if not CODEX_PROJECTS.exists():
+        log(f"Codex 会话目录不存在: {CODEX_PROJECTS}")
+        return {}, set(), 0
+
+    titles = _codex_titles()
     start_ts, end_ts = start_dt.timestamp(), end_dt.timestamp()
-    by_session = {}
-    full_sids = set()
+    groups, key_sids, rollout_sids = {}, {}, set()
+    skipped_threads = 0
 
-    with open(CODEX_HISTORY, encoding="utf-8") as f:
-        for line in f:
-            if not line.strip():
-                continue
-            try:
-                data = json.loads(line)
-                ts = data.get("ts")
-                if ts is None or not (start_ts <= ts < end_ts):
+    for path in sorted(CODEX_PROJECTS.glob("*/*/*/rollout-*.jsonl")):
+        try:
+            with open(path, encoding="utf-8") as f:
+                meta = json.loads(f.readline()).get("payload") or {}
+                if not isinstance(meta.get("source"), str):
+                    skipped_threads += 1
                     continue
-                text = (data.get("text") or "").strip()
-                if len(text) <= 5 or text in TRIVIAL_INPUTS:
-                    continue
-                sid = data.get("session_id", "")
-                key = sid[:8] if sid else f"codex-{len(by_session)}"
-                if sid:
-                    full_sids.add(sid)
-                dt = datetime.fromtimestamp(ts)
-                entry = {
-                    "date": dt.strftime("%Y-%m-%d"),
-                    "time": dt.strftime("%H:%M"),
-                    "content": text[:CONTENT_MAX_CHARS],
-                }
-                title = titles.get(sid)
-                if title:
-                    entry["title"] = title
-                # 同会话多条输入聚合到同一 key
-                if key in by_session:
-                    by_session[key]["items"].append(entry)
-                else:
-                    by_session[key] = {"items": [entry]}
-            except Exception:
-                continue
+                sid = meta.get("id") or meta.get("session_id") or ""
+                rollout_sids.add(sid)
+                items = []
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        d = json.loads(line)
+                    except Exception:
+                        continue
+                    ts = d.get("timestamp")
+                    if not ts:
+                        continue
+                    ts = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+                    if not (start_ts <= ts < end_ts):
+                        continue
+                    pl = d.get("payload") or {}
+                    if (d.get("type") != "response_item" or pl.get("type") != "message"
+                            or pl.get("role") != "user" or not _is_codex_user_input(pl)):
+                        continue
+                    text = "\n".join(c.get("text", "") for c in pl.get("content") or []
+                                     if isinstance(c, dict) and c.get("type") == "input_text").strip()
+                    if len(text) <= 5 or text in TRIVIAL_INPUTS or text.startswith(CODEX_INJECTED_PREFIXES):
+                        continue
+                    items.append(_codex_entry(ts, text))
+                if items:
+                    key = sid[:8]
+                    groups.setdefault(key, {"items": []})["items"].extend(items)
+                    key_sids[key] = sid
+                    if meta.get("cwd"):
+                        groups[key]["cwd"] = meta["cwd"]
+        except Exception as e:
+            log(f"读取 Codex rollout {path.name[:40]} 失败: {e}")
+            continue
 
-    # 展平为 {key: [entries]}，标题提升到组级
-    result = {}
-    for key, group in by_session.items():
-        titles_in = [e.pop("title") for e in group["items"] if e.get("title")]
-        result[key] = group["items"]
-        if titles_in:
-            result[key + "#meta"] = [{"title": titles_in[0]}]
-    return result, full_sids
+    # 压缩归档读不了，按日期目录落在周期内的数量报告缺口
+    skipped_zst = 0
+    for path in CODEX_PROJECTS.glob("*/*/*/rollout-*.jsonl.zst"):
+        try:
+            day = datetime.strptime("/".join(path.parts[-4:-1]), "%Y/%m/%d").date()
+        except ValueError:
+            continue
+        if start_dt.date() <= day <= end_dt.date():
+            skipped_zst += 1
+    if skipped_threads:
+        log(f"Codex 并行子代理/审查线程文件跳过: {skipped_threads} 个")
+
+    if CODEX_HISTORY.exists():
+        with open(CODEX_HISTORY, encoding="utf-8") as f:
+            for line in f:
+                if not line.strip():
+                    continue
+                try:
+                    data = json.loads(line)
+                    ts = data.get("ts")
+                    if ts is None or not (start_ts <= ts < end_ts):
+                        continue
+                    sid = data.get("session_id", "")
+                    if sid in rollout_sids:   # rollout 已采集
+                        continue
+                    text = (data.get("text") or "").strip()
+                    if len(text) <= 5 or text in TRIVIAL_INPUTS:
+                        continue
+                    key = sid[:8] if sid else f"codex-{len(groups)}"
+                    groups.setdefault(key, {"items": []})["items"].append(_codex_entry(ts, text))
+                    if sid:
+                        key_sids[key] = sid
+                except Exception:
+                    continue
+    else:
+        log(f"Codex 历史不存在: {CODEX_HISTORY}")
+
+    for key in groups:
+        if key_sids.get(key) and titles.get(key_sids[key]):
+            groups[key]["title"] = titles[key_sids[key]]
+    result = {k: g for k, g in groups.items() if g["items"]}
+    return result, {key_sids[k] for k in result}, skipped_zst
 
 
 # ============================================================
@@ -536,12 +612,30 @@ def attach_deep_summaries(claude, claude_sessions, codex, codex_full_sids):
 
     # Codex：摘要挂到会话组级
     for sid in codex_full_sids:
-        key = sid[:8]
-        if key not in codex:
-            continue
         s = summarize_codex_session(sid)
         if s:
-            codex[key] = {"items": codex[key], "summary": s}
+            codex[sid[:8]]["summary"] = s
+
+
+def group_len(v):
+    """摘要/工作台模式下组结构为 dict，统一计条数。"""
+    if isinstance(v, dict):
+        if "items" in v:
+            return len(v["items"])
+        # 工作台 {sid: entries 或 {items, summary}}
+        return sum(len(x["items"]) if isinstance(x, dict) else len(x)
+                   for x in v.values())
+    return len(v)
+
+
+def count_totals(claude, codex, zcode, git):
+    """stats 口径：各来源窗口内的输入条数或提交数，不是会话数。"""
+    return {
+        "total_claude_sessions": sum(group_len(v) for v in claude.values()),
+        "total_codex_sessions": sum(group_len(v) for v in codex.values()),
+        "total_zcode_sessions": sum(group_len(v) for v in zcode.values()),
+        "total_git_commits": sum(len(v) for v in git.values()),
+    }
 
 
 def main():
@@ -578,33 +672,30 @@ def main():
     log(f"周期: {start_dt:%Y-%m-%d %H:%M} — {end_dt:%Y-%m-%d %H:%M}")
 
     claude, claude_sessions = collect_claude(start_dt, end_dt)
-    codex, codex_full_sids = collect_codex(start_dt, end_dt)
+    codex, codex_full_sids, codex_zst_skipped = collect_codex(start_dt, end_dt)
     zcode = collect_zcode(start_dt, end_dt, args.summarize)
     git = collect_git(start_dt, end_dt, args.repos)
 
     if args.summarize:
         attach_deep_summaries(claude, claude_sessions, codex, codex_full_sids)
 
-    # 摘要/工作台模式下组结构变为 dict，统一计条数
-    def group_len(v):
-        if isinstance(v, dict):
-            if "items" in v:
-                return len(v["items"])
-            # 工作台 {sid: entries 或 {items, summary}}
-            return sum(len(x["items"]) if isinstance(x, dict) else len(x)
-                       for x in v.values())
-        return len(v)
-
-    total_claude = sum(group_len(v) for v in claude.values())
-    total_codex = sum(group_len(v) for v in codex.values())
-    total_zcode = sum(len(v) for v in zcode.values())
-    total_git = sum(len(v) for v in git.values())
+    totals = count_totals(claude, codex, zcode, git)
     all_projects = sorted(set(list(claude.keys()) + list(git.keys())))
 
-    log(f"Claude Code 会话: {total_claude} 条 / {len(claude)} 项目")
-    log(f"Codex 会话: {total_codex} 条")
-    log(f"ZCode 会话: {total_zcode} 条 / {len(zcode)} 项目")
-    log(f"Git 提交: {total_git} 条 / {len(git)} 项目")
+    log(f"Claude Code 会话: {totals['total_claude_sessions']} 条 / {len(claude)} 项目")
+    log(f"Codex 会话: {totals['total_codex_sessions']} 条 / {len(codex)} 个")
+    log(f"ZCode 会话: {totals['total_zcode_sessions']} 条 / {len(zcode)} 项目")
+    log(f"Git 提交: {totals['total_git_commits']} 条 / {len(git)} 项目")
+    if codex_zst_skipped:
+        log(f"Codex 周期内有 {codex_zst_skipped} 个 rollout 已压缩为 .jsonl.zst，未读取")
+
+    notes = ("时间窗口左闭右开；深度摘要来自整个会话，可能含窗口外内容，须核验时间；"
+             "hermes_sessions 需 Agent 用 session_search 补充；codex 项目归属见会话组 cwd"
+             "（取自 rollout 的 session_meta.cwd，history.jsonl 补采的会话无 cwd），"
+             "并行子代理与审查线程文件不计入；"
+             "zcode 项目归属取会话首个 Primary working directory，取不到归入 zcode 组")
+    if codex_zst_skipped:
+        notes += f"；周期内 {codex_zst_skipped} 个 codex rollout 已压缩未采集"
 
     output = {
         "time_range": {
@@ -612,18 +703,12 @@ def main():
             "end": end_dt.strftime("%Y-%m-%d %H:%M"),
             "report_date": report_date,
         },
-        "stats": {
-            "total_claude_sessions": total_claude,
-            "total_codex_sessions": total_codex,
-            "total_zcode_sessions": total_zcode,
-            "total_git_commits": total_git,
-            "active_projects": all_projects,
-        },
+        "stats": {**totals, "active_projects": all_projects},
         "claude_code_sessions": claude,
         "codex_sessions": codex,
         "zcode_sessions": zcode,
         "git_commits": git,
-        "_notes": "时间窗口左闭右开；深度摘要来自整个会话，可能含窗口外内容，须核验时间；hermes_sessions 需 Agent 用 session_search 补充；codex 项目归属需结合内容判断；zcode 项目归属取会话首个 Primary working directory，取不到归入 zcode 组",
+        "_notes": notes,
     }
 
     text = json.dumps(output, ensure_ascii=False, indent=2)
