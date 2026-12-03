@@ -85,16 +85,18 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 ## agent-skills：Agent 工程
 
-9 个技能：
+11 个技能：
 
 - `ai-agent-design`：《深入理解 AI Agent》知识包统一路由，含百科 / 原文 / 方法 / 案例 / 实践五组件（原书插图不随插件分发）
 - `jev-agent-design`：Jev Agent 社区架构案例、接入改造与评测指南，覆盖动作循环、路由、上下文压缩、检索与验证
 - `proactive-agent-design`：主动型 Agent 6A 架构设计、评审诊断与主动行为评测——设计九问、分段介入与四份交付模板
 - `agent-evaluator`：Agent 评测 Harness 构建
+- `agent-trace-eval`：Agent 轨迹判读方法，已有执行轨迹的批量判读——清洗测量、代码优先、按问题类型选型与 LLM 裁判校验
 - `deepagents`：LangChain DeepAgents 使用指南（`deepagents-update` 负责同步其文档与 Python 包）
 - `agent-retrieval`：确定性 BM25 + 向量双路 RRF 融合检索库使用指南：接入分层与契约排查
 - `model-info`：模型参数查询
 - `rhetra`：调用级 Flow Harness 使用指南
+- `dsh`：DeepSeek Harness（dsh）Agent 底座使用指南，覆盖运行部署、SDK 应用集成、插件开发与 Profile 调优
 
 会话内可用 `/agent-skills:proactive-agent-design` 调用，例如"设计一个持续发现项目风险的助手"或"评审现有 Agent 为什么反复打扰用户"。技能通过九问逐步形成决策，缺失信息保留待定；论文校准与【导读】【共创】来源分开标注。
 

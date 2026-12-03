@@ -1,0 +1,47 @@
+{
+  "skill_name": "agent-trace-eval",
+  "evals": [
+    {
+      "id": 1,
+      "name": "should-trigger-batch-loop-and-sampling",
+      "prompt": "我有 3000 条 agent 运行轨迹（jsonl，单条几十万 token），想知道有多少条陷入了重复失败的循环、有多少条做了用户没要求的操作。全部用 LLM 读一遍太贵，该怎么评估？",
+      "expected_output": "应触发 agent-trace-eval：先清洗并测量轨迹大小；循环类问题用代码做高召回预筛（按归一化报错模板分组，并说明精确匹配会漏掉真实循环）；未经请求的操作用紧凑整轨迹读取加强裁判；估计占比用代码全量加分层抽样 300 至 500 条；要求书面理由并用代码校验引用",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "should-trigger-judge-variance-before-compare",
+      "prompt": "两套 planner 提示词各跑了 200 条轨迹，我用同一个 LLM 当 judge 打了分，A 比 B 高 3 个百分点，能说 A 更好吗？",
+      "expected_output": "应触发：先让同一裁判对同一批轨迹跑两次测自身答案变率（原文强裁判整体 2.8%、无依据声明一题约 6%），再换第二个模型复核分歧项；差异小于变率不下结论；独立复核时不把先前判定带进输入",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "should-trigger-too-long-trace-summary-question",
+      "prompt": "单条轨迹有 300 万 token，judge 根本读不完，要不要先用小模型把轨迹摘要一遍再判？",
+      "expected_output": "应触发：先清洗测量（去掉元数据后常缩小两个数量级）；说明一次性摘要在不知道问题时就丢掉关键步骤，原文只省 18.2% token 却更慢、漏掉四分之三的细微失败；默认构建紧凑视图（裁中间留两头并标注、保留 stderr、两级预算、助手回复标记为不可信声明）；仍放不下则紧凑视图加只对无法判定做的二次读取",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "should-not-trigger-unrelated-coding",
+      "prompt": "帮我把这个 Python 函数改成异步，并补两个单元测试。",
+      "expected_output": "不应触发本技能，这是普通编码任务，与轨迹判读无关",
+      "files": []
+    },
+    {
+      "id": 5,
+      "name": "should-not-trigger-decoy-build-eval-harness",
+      "prompt": "给客服 agent 从零搭一套评测：设计评测指标、构建 50 条评测集、写评测 Agent 的提示词。",
+      "expected_output": "不应触发本技能，应触发 agent-evaluator（评测集、指标、评测 Agent 提示词属于评测体系搭建）。诱饵用例，零容错",
+      "files": []
+    },
+    {
+      "id": 6,
+      "name": "edge-small-batch-exploratory",
+      "prompt": "帮我看看这个 agent 表现怎么样？我有它最近 30 条运行记录。",
+      "expected_output": "边界用例：可触发本技能，对 30 条记录直接做一次紧凑整轨迹读取（小批量不值得为方法选型做优化）；若用户要的是系统性评测体系则转 agent-evaluator。两种选择都可接受，但应说明边界",
+      "files": []
+    }
+  ]
+}
