@@ -30,4 +30,4 @@ description: 设计、接入、改造和优化 Jev / TypeSafe System One 驱动�
 
 - 案例是 2026-11-10 查阅的项目文档快照；局部源码核验与 README 声明的范围分别标注，不代表已运行或独立复现。各仓库随时可能变化。
 - 目录 [awesome-jev-hub](https://github.com/supermanc417-alt/awesome-jev-hub) 及其社区精选清单用于发现案例；具体设计以案例原仓库为准。清单可能重复收录，不能把重复条目当独立证据。TypeSafe 当前列出 Choice、Score、Noul、Box；题目并行独立评估，不把同请求中另一个答案当作已知状态。见[官方介绍](https://docs.typesafe.ai/introduction)。
-- 实装前查[官方文档](https://docs.typesafe.ai/)和所用 SDK 类型确认当前 API、模型、限额及数据处理；不可访问时说明依据的本地版本，不猜接口。`agent-retrieval` 是本插件内的特定检索库指南，涉及该库具体行为时另读其技能。
+- 实装前查[官方文档](https://docs.typesafe.ai/)和所用 SDK 类型确认当前 API、模型、限额及数据处理；不可访问时说明依据的本地版本，不猜接口。`agent-retrieval` 是本插件内的特定检索库指南，涉及该库具体行为时另读其技能。Zev-1（Zleap）的接口调用与结果读取归本插件内的 `zev` 技能；它的题型概念与 Jev 对应，接口不同。

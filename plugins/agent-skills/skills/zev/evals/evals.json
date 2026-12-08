@@ -1,0 +1,75 @@
+{
+  "skill_name": "zev",
+  "evals": [
+    {
+      "id": 1,
+      "name": "should-trigger-choice-routing",
+      "prompt": "我想把客户留言自动分成账单、技术问题、其他三类。听说 Zev-1 能直接返回类别，帮我接一下。",
+      "expected_output": "应触发 zev：选 choice 题型，criteria 是非空候选项对象（billing / technical / other 各写适用条件，标识保持稳定）；读 answers.<问题名称>.choice 映射到业务分类；置信度低于复核阈值时交给人工或已有流程，阈值按自己的评测定；按项目已有的 HTTP 客户端实现，不新增依赖；Key 从环境变量读，不让用户贴进对话",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "should-trigger-noul-threshold",
+      "prompt": "Zev-1 的判断接口返回 noul 是 0.62，这算命中吗？阈值一般设多少？",
+      "expected_output": "应触发 zev：noul 是 0–1 的概率不是布尔值，接近 0.5 表示不确定；阈值要按业务评测标定，不给通用数值，也不把示例里的 0.97 当作准确率；0.62 怎么处理由应用自己的消费规则决定",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "should-trigger-score-decimal",
+      "prompt": "Zev-1 评分接口返回 score 1.7，我定义了三个等级，这个 1.7 是怎么算出来的？能直接当第 1 级还是第 2 级用？",
+      "expected_output": "应触发 zev：score 是各等级概率的加权平均，可以是小数，范围由等级数决定（三级为 0–2），数组下标即分值；接口不返回整数等级，需要离散等级时取整规则由调用方自定并标明是自己的决定；legend 把分值映射回等级说明",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "should-trigger-mixed-questions",
+      "prompt": "一条客户留言过来，我想一次请求同时问 Zev-1 三件事：是不是投诉、属于哪个部门、有多紧急，可以吗？",
+      "expected_output": "应触发 zev：同一请求可以混合 noul、choice、score 三种题型，questions 以问题名称为键，为每个问题起稳定且不同的名称；返回通过问题名称取 answers 再按 type 分支",
+      "files": []
+    },
+    {
+      "id": 5,
+      "name": "should-trigger-429-and-billing",
+      "prompt": "用 Zev-1 批量跑分类时经常 429，另外它现在是免费的，账户里没钱还能继续调吗？",
+      "expected_output": "应触发 zev：429 遵循 Retry-After 等待或用有上限的退避间隔、降低并发，不立即重复请求；每分钟请求上限免费用户 100 次、充值用户 500 次；Zev-1 限时免费不扣余额，但账户须保留正余额，否则会 402；重试 POST 前核对原请求，避免重复处理",
+      "files": []
+    },
+    {
+      "id": 6,
+      "name": "should-trigger-curl-chinese-on-windows",
+      "prompt": "我在 Windows 的 Git Bash 里照着文档用 curl 调 Zev-1，state 里写的是中文，但结果很奇怪，像是没读懂我的文本。是什么问题？",
+      "expected_output": "应触发 zev：Windows Git Bash 自带的 curl 按系统代码页编码命令行参数，含中文的内联请求体发出去不是 UTF-8（实测为 GBK），服务端读到的 state 是乱码；把请求体保存为 UTF-8 文件用 -d @body.json 发送，或改用 Python / JavaScript 示例",
+      "files": []
+    },
+    {
+      "id": 7,
+      "name": "should-not-trigger-unrelated-coding",
+      "prompt": "帮我把这个 Python 函数改成异步，再补两个单元测试。",
+      "expected_output": "不应触发本技能，这是普通编码任务",
+      "files": []
+    },
+    {
+      "id": 8,
+      "name": "should-not-trigger-decoy-jev-design",
+      "prompt": "我想用 TypeSafe 的 Jev 做一个技能路由器，判断每条消息该唤醒哪个技能，架构怎么设计、怎么评测？",
+      "expected_output": "不应触发本技能，应触发 jev-agent-design（Jev Agent 的架构选点、候选构造与评测）。诱饵用例，零容错",
+      "files": []
+    },
+    {
+      "id": 9,
+      "name": "should-not-trigger-decoy-zleap-other-api",
+      "prompt": "用 Zleap 的接口把这个 PDF 解析成 Markdown。",
+      "expected_output": "不应触发本技能。Zleap 的文档解析不在 zev 的范围，zev 只管 Zev-1 决策模型",
+      "files": []
+    },
+    {
+      "id": 10,
+      "name": "edge-free-text-generation",
+      "prompt": "Zev-1 能不能根据客户留言直接生成一段回复文案？",
+      "expected_output": "边界用例：触发 zev 后应说明 Zev-1 只有 noul、choice、score 三种题型，返回概率、候选或分值，不生成自由文本，写文案要用生成式模型；不触发而直接说明同样可接受，但不能编造 Zev-1 有生成能力",
+      "files": []
+    }
+  ]
+}
