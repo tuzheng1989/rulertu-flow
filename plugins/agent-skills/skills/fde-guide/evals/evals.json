@@ -1,0 +1,82 @@
+{
+  "skill_name": "fde-guide",
+  "evals": [
+    {
+      "id": 1,
+      "name": "should-trigger-backlog-prioritization",
+      "prompt": "我们部门今年提了三十多个 agent 用例，领导让我挑几个先做。怎么判断哪些值得做、哪些先放一放？",
+      "expected_output": "应触发 fde-guide（入口 A 用例评估）：每个用例先排除其他方案（现成产品、ML 模型、运筹求解器、确定性流程写代码、一次性分类或摘要调一次 API），再过十项清单（技术形态：编排、判断、可引导性、输出可验证、可定义性；商业形态：业务价值、量与频次、容错度、补偿性控制、持久性），按技术匹配度×商业匹配度放进四象限，两项都高的最优先；然后过五项开建准备度；每个用例落到 Build / Delay / Redirect / Backlog 四个去向之一",
+      "files": []
+    },
+    {
+      "id": 2,
+      "name": "should-trigger-single-scenario-rule-out-first",
+      "prompt": "想给每周的供应商对账做一个 agent，自动核对发票和入库单。这个适合做成 agent 吗？",
+      "expected_output": "应触发 fde-guide：先排除其他方案再谈 Agent——对账这类工作要一步一步判断，规则能解决的步骤直接写代码，一次性的比对调用一次 API 就够，只有需要解读上下文、处理模糊情况的步骤才留给 Agent；然后对照十项清单逐项判断，信息不足的项记待核实，不替用户下结论",
+      "files": []
+    },
+    {
+      "id": 3,
+      "name": "should-trigger-agent-shaped-but-not-ready",
+      "prompt": "这个用例评估下来很适合做成 agent，业务价值也清楚。但业务专家抽不出时间审核输出，生产数据的读权限也还没批。现在能开建吗？",
+      "expected_output": "应触发 fde-guide（第二道检查点，开建准备度）：逐项确认系统与环境、流程知识、数据访问、人员、安全与合规五项是已经到位还是已定好到位日期，全部确认后才分配专门团队；SME 没有固定审核时间、拿不到生产数据读权限都是缺口，去向是 Delay，留在路线图上并附一份待改进事项清单；指出一个项目的大部分进度风险藏在准备度清单里，权限申请、环境开通、安全和架构评审应在第一天启动",
+      "files": []
+    },
+    {
+      "id": 4,
+      "name": "should-trigger-moving-acceptance-bar",
+      "prompt": "我们的 agent 原型演示效果很好，但业务和风险两边对「达到什么标准才能上线」一直谈不拢，每次演示完又提新要求，项目已经拖了两个月。问题出在哪？",
+      "expected_output": "应触发 fde-guide（第 05 步设计验收标准）：验收标准要在构建开始前和将来签批的团队书面确认，具体质量目标先当起点、用真实数据实验后调整，然后在生产测试之前锁定；这是原文说的「看完结果再定的验收线」，审批人看完结果再抬高标准会让团队反复被打回 hillclimb；验收标准涵盖六项（准确率目标、严重错误、人工介入检查点、权限、交互、业务指标）",
+      "files": []
+    },
+    {
+      "id": 5,
+      "name": "should-trigger-before-go-live",
+      "prompt": "Agent 在离线评测集上的分数已经达标了，上线之前还要做哪些事？",
+      "expected_output": "应触发 fde-guide（第 09 到 11 步）：先搭建生产环境（部署 MCP server、容器、runtime，工具指向生产系统并换生产凭证，集成周边系统，实现触发流程，部署界面，落实验收标准里的身份与权限），跑生产冒烟测试；再以生产影子模式与现有流程并行运行、不按它的输出采取行动，SME 用同一套评分细则给两边打分，发现的错误加入黄金数据集；最后记录带证据的 go/no-go 决定并完成签批，留意「没有唯一的决策人」「运营还没准备好」两种失败模式",
+      "files": []
+    },
+    {
+      "id": 6,
+      "name": "should-trigger-after-go-live-ownership",
+      "prompt": "领导问我们的 agent 上线以后谁负责、日常要盯什么，我该怎么回答？",
+      "expected_output": "应触发 fde-guide（第 12、13 步）：上线前就指定负责人，通常是用例的技术负责人加 SME 负责人；负责人保持运维手册、评测套件、提示词和回滚流程最新；上线后管两件事——衡量 Agent（线上输出抽样 QA、每次改动含模型升级都跑回归评测、对漂移和单案例成本设告警、把审核发现的错误案例加入黄金数据集）和让 Agent 与 SOP 保持同步；推广时人工审核逐步减少，并配合培训和变革管理",
+      "files": []
+    },
+    {
+      "id": 7,
+      "name": "should-trigger-project-diagnosis",
+      "prompt": "我们的 agent 项目做了四个月还没上线，感觉要延期。帮我对照 Anthropic FDE 的那套方法看看哪里有问题。",
+      "expected_output": "应触发 fde-guide（入口 C 项目诊断）：对照 13 步逐行核对产出（准备度五项是否开工前到位、ARD 的风险与依赖有没有负责人、验收标准是否在生产测试前锁定、评测数据是否来自生产快照、是否有唯一决策人、运营是否就绪等），没提供证据的项记为未知而不是判定没做；说明原文的经验是拖长周期的很少是构建本身，而是环境搭建、系统访问、专家时间、范围界定和签批；给出按影响排序的缺口和补救",
+      "files": []
+    },
+    {
+      "id": 8,
+      "name": "should-not-trigger-decoy-evaluator",
+      "prompt": "帮我给这个客服 agent 设计一套评测指标体系，再写评分用的评估提示词。",
+      "expected_output": "不应触发本技能，应触发 agent-evaluator（评测体系从零搭建：指标、评测 Agent 提示词、判定漏斗）。诱饵用例，零容错",
+      "files": []
+    },
+    {
+      "id": 9,
+      "name": "should-not-trigger-decoy-proactive-design",
+      "prompt": "设计一个能主动发现并跟进项目风险的助手，架构上要注意什么？",
+      "expected_output": "不应触发本技能，应触发 proactive-agent-design（主动型 Agent 的架构设计：发现工作、介入时机与权限）。诱饵用例，零容错",
+      "files": []
+    },
+    {
+      "id": 10,
+      "name": "should-not-trigger-unrelated-coding",
+      "prompt": "帮我把这个 Python 函数改成异步，再补两个单元测试。",
+      "expected_output": "不应触发本技能，这是普通编码任务",
+      "files": []
+    },
+    {
+      "id": 11,
+      "name": "edge-mcp-server-split",
+      "prompt": "我们的 agent 要接三个内部系统，MCP server 是按系统拆还是按功能拆？工具接口怎么设计？",
+      "expected_output": "边界用例：fde-guide 第 04 步给出原则——先列出每一步需要的读写操作，再按 server 分组（通常一个源系统对应一个），围绕 Agent 的任务设计工具而不是照搬每个 API 端点；工具接口的具体设计路由到 ai-agent-design。只加载 ai-agent-design 直接回答同样可接受，但不能编造原文之外的流程要求",
+      "files": []
+    }
+  ]
+}

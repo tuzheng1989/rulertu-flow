@@ -8,7 +8,7 @@
 |------|------|
 | `rulertu-flow` | 工作流引擎：T0–T3 风险分级的方案编写、分批实施与独立验证，配 commit/PR 文案技能与提交守卫 |
 | `work-skills` | 22 个日常工作技能：阅读研究、思维工具、写作改写、文档转换、工作总结 |
-| `agent-skills` | 12 个 Agent 工程技能：Agent 设计知识包、Jev 社区实践、主动型 Agent 架构、评测、DeepAgents、检索指南、Zev-1 决策模型接入 |
+| `agent-skills` | 13 个 Agent 工程技能：Agent 设计知识包、Jev 社区实践、主动型 Agent 架构、评测、DeepAgents、检索指南、Zev-1 决策模型接入、企业落地 FDE 方法论 |
 | `copyright-skills` | 5 个知识产权申报技能：软著材料生成与合规预审、专利分析与交底书 |
 | `rulertu-frontend` | 前端开发工程师代理 + 6 个配套技能（z.ai 官方技能包，Apache-2.0） |
 | `flow-deck` | 工作流可视化仪表盘：评审进度、批次守卫、依赖 DAG、git 状态与子代理监控 |
@@ -85,7 +85,7 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 ## agent-skills：Agent 工程
 
-12 个技能：
+13 个技能：
 
 - `ai-agent-design`：《深入理解 AI Agent》知识包统一路由，含百科 / 原文 / 方法 / 案例 / 实践五组件（原书插图不随插件分发）
 - `jev-agent-design`：Jev Agent 社区架构案例、接入改造与评测指南，覆盖动作循环、路由、上下文压缩、检索与验证
@@ -98,6 +98,7 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 - `rhetra`：调用级 Flow Harness 使用指南
 - `dsh`：DeepSeek Harness（dsh）Agent 底座使用指南，覆盖运行部署、SDK 应用集成、插件开发与 Profile 调优
 - `zev`：Zev-1（Zleap 决策模型）接入指南：判断 / 选择 / 评分三种题型的接口调用、结果读取与报错限流处理
+- `fde-guide`：企业 Agent 落地方法论（Anthropic FDE 的 5 阶段 13 步）——用例评估的两道检查点与四个去向、调研与 ARD、验收标准、评测与 hillclimb、生产影子模式、签批、推广维护，以及对照 13 步诊断已有项目
 
 会话内可用 `/agent-skills:proactive-agent-design` 调用，例如"设计一个持续发现项目风险的助手"或"评审现有 Agent 为什么反复打扰用户"。技能通过九问逐步形成决策，缺失信息保留待定；论文校准与【导读】【共创】来源分开标注。
 
