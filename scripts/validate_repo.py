@@ -2,6 +2,7 @@
 from __future__ import annotations
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +21,10 @@ def market_entry(market: dict, name: str):
 def require(condition: bool, message: str, errors: list[str]) -> None:
     if not condition:
         errors.append(message)
+
+def run_hook(command: str, tool_command: str) -> subprocess.CompletedProcess:
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": tool_command}})
+    return subprocess.run(command, shell=True, input=payload, text=True, errors="replace", capture_output=True, timeout=30)
 
 def validate() -> list[str]:
     errors: list[str] = []
@@ -64,6 +69,20 @@ def validate() -> list[str]:
         codex_consult = codex_consult_path.read_text(encoding="utf-8")
         require("codex_exec.py" in codex_consult, "codex-consult must route to codex_exec.py", errors)
         require("CODEX_PROFILE" in codex_consult, "codex-consult profile variable missing", errors)
+
+    hooks_path = PLUGIN / "hooks" / "hooks.json"
+    require(hooks_path.is_file(), "hooks.json missing", errors)
+    if hooks_path.is_file():
+        # 宿主只执行 command 字符串（args 被忽略），按宿主方式经 shell 真实执行：普通命令静默放行，git commit 给出提醒
+        for groups in load(hooks_path)["hooks"].values():
+            for group in groups:
+                for hook in group["hooks"]:
+                    require(hook["type"] == "command" and "args" not in hook, "hook must be a command string without args", errors)
+                    command = hook["command"].replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN.as_posix())
+                    plain = run_hook(command, "ls")
+                    require(plain.returncode == 0 and not plain.stdout.strip(), f"hook must pass through a plain command: {plain.stderr.strip()[:200]}", errors)
+                    commit = run_hook(command, 'git commit -m "x"')
+                    require(commit.returncode == 0 and '"additionalContext"' in commit.stdout, "hook must remind on git commit", errors)
 
     for skill in (PLUGIN / "skills").glob("*/SKILL.md"):
         text = skill.read_text(encoding="utf-8")
