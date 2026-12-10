@@ -1,6 +1,6 @@
 ---
 name: codex-cli
-description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（-c model_reasoning_effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或 codex-consult 只读通道覆盖不了的场景时使用；跨模型第二意见与只读咨询归 codex-consult，方案评审归 plan-iterate。
+description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（-c model_reasoning_effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或需要跨模型第二意见、只读咨询、方案评审等只读场景时使用。
 ---
 
 # codex-cli — 直接驱动 Codex CLI
@@ -11,11 +11,10 @@ description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex ex
 
 | 需求 | 归属 |
 |---|---|
-| 跨模型第二意见、只读咨询、implement-plan T3 独立意见 | `codex-consult`（脚本封装、退出码协议、产物自动落盘） |
-| 方案文档评审迭代 | `plan-iterate`（评审 schema 与轮次状态机） |
+| 跨模型第二意见、只读咨询、implement-plan T3 独立意见、方案文档评审 | 本技能 |
 | 写任务、指定模型/思考档、会话管理、profile/登录诊断等直接驱动 | 本技能 |
 
-只读问询优先 `codex-consult`——它有协议化退出码与产物落盘；本技能面向封装通道不覆盖的场景。
+只读问询与直接驱动共用执行层 scripts/codex_exec.py：只读沙箱外调、协议化退出码、产物自动落盘。
 
 ## 授权与安全
 
@@ -80,7 +79,7 @@ codex exec -m gpt-5.6-sol -c model_reasoning_effort=high ...   # 思考档：配
 
 | 场景 | 命令骨架 |
 |---|---|
-| 只读问询/第二意见 | 走 `codex-consult`，不直接 exec |
+| 只读问询/第二意见/方案评审 | `codex exec -s read-only -C <目录> --json -o <out> "<问题>"` |
 | 写任务 | `codex exec -s workspace-write -C <目录> --json -o <out> "<任务>"` |
 | 续会话 | `codex exec resume <id> --json -o <out2> "<追加>"` |
 | 指定模型+思考档 | `codex exec -m <model> -c model_reasoning_effort=<档> ...` |
