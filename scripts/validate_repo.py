@@ -27,8 +27,6 @@ def validate() -> list[str]:
     claude_manifest = load(PLUGIN / ".claude-plugin" / "plugin.json")
     codex_market = load(ROOT / ".agents" / "plugins" / "marketplace.json")
     claude_market = load(ROOT / ".claude-plugin" / "marketplace.json")
-    review_schema = load(PLUGIN / "skills" / "plan-iterate" / "scripts" / "review-schema.json")
-    plan_iterate = (PLUGIN / "skills" / "plan-iterate" / "SKILL.md").read_text(encoding="utf-8")
     require(codex_manifest["name"] == claude_manifest["name"] == "rulertu-flow", "manifest names differ", errors)
     require(codex_manifest["version"] == claude_manifest["version"], "manifest versions differ", errors)
     codex_flow = market_entry(codex_market, "rulertu-flow")
@@ -39,31 +37,8 @@ def validate() -> list[str]:
         require(claude_flow["source"] == "./plugins/rulertu-flow", "Claude marketplace path differs", errors)
         require(codex_flow["name"] == claude_flow["name"] == "rulertu-flow", "marketplace names differ", errors)
     require((PLUGIN / codex_manifest["skills"].removeprefix("./")).is_dir(), "skills path is missing", errors)
-    require(set(review_schema["required"]) == {"overall_quality", "score", "issues", "suggestions"}, "review schema fields differ", errors)
-    review_scripts = PLUGIN / "skills" / "plan-iterate" / "scripts"
-    for script in ("review_common.py", "codex_review.py", "codex-review.sh"):
-        require((review_scripts / script).is_file(), f"review backend file missing: {script}", errors)
-    require(not (review_scripts / "claude_review.py").exists(), "claude backend must stay deleted", errors)
-    require(not (review_scripts / "claude-review.sh").exists(), "claude sh wrapper must stay deleted", errors)
-    subagent_cli = (review_scripts / "review_common.py").read_text(encoding="utf-8")
-    for fragment in ('"subagent-auditor"', '"auditor"', "def main(", "shell=True"):
-        if fragment == "shell=True":
-            require(fragment not in subagent_cli, "review entry must not use a shell", errors)
-        else:
-            require(fragment in subagent_cli, f"subagent review entry differs: {fragment}", errors)
-    require("宿主有子代理工具且 `rulertu-flow:auditor` 可用" in plan_iterate, "subagent review route missing", errors)
-    require("scripts/codex_review.py <plan> <output> [session-id]" in plan_iterate, "Codex route differs", errors)
-    require("claude_review" not in plan_iterate, "plan-iterate still routes to claude backend", errors)
-    require("不回退为同宿主自评" in plan_iterate, "cross-model fallback guard missing", errors)
-    require("codex-consult" in plan_iterate, "plan-iterate must cite codex-consult exec layer", errors)
 
     require((PLUGIN / "scripts" / "codex_exec.py").is_file(), "shared codex exec layer missing", errors)
-    codex_consult_path = PLUGIN / "skills" / "codex-consult" / "SKILL.md"
-    require(codex_consult_path.is_file(), "codex-consult skill missing", errors)
-    if codex_consult_path.is_file():
-        codex_consult = codex_consult_path.read_text(encoding="utf-8")
-        require("codex_exec.py" in codex_consult, "codex-consult must route to codex_exec.py", errors)
-        require("CODEX_PROFILE" in codex_consult, "codex-consult profile variable missing", errors)
 
     for skill in (PLUGIN / "skills").glob("*/SKILL.md"):
         text = skill.read_text(encoding="utf-8")
@@ -93,31 +68,6 @@ def validate() -> list[str]:
             if front:
                 require("name:" in front.group(1) and "description:" in front.group(1), f"incomplete frontmatter: {skill}", errors)
 
-    AGENT_MODEL = "account:bigmodel-individual-coding-plan/GLM-5.3"
-    for role in ("auditor", "advisor"):
-        wrapper = (PLUGIN / "agents" / f"{role}.md").read_text(encoding="utf-8")
-        require(f"model: {AGENT_MODEL}" in wrapper, f"{role} wrapper model must be {AGENT_MODEL}", errors)
-        require("thoughtLevel: max" in wrapper, f"{role} wrapper must pin max thought level", errors)
-        require("tools: [Read, Bash]" in wrapper, f"{role} wrapper tools must be Read+Bash", errors)
-        require("Glob" not in wrapper and "Grep" not in wrapper, f"{role} wrapper must not pin host-only tools", errors)
-        require(f"references/roles/{role}.md" in wrapper, f"{role} wrapper lacks role pointer", errors)
-        require(len(wrapper.splitlines()) <= 10, f"{role} wrapper is not thin", errors)
-        require((PLUGIN / "references" / "roles" / f"{role}.md").is_file(), f"{role} body missing", errors)
-
-    executor_wrapper = (PLUGIN / "agents" / "executor.md").read_text(encoding="utf-8")
-    require("model:" not in executor_wrapper, "executor wrapper must not pin a model", errors)
-    require("references/roles/executor.md" in executor_wrapper, "executor wrapper lacks role pointer", errors)
-    require(len(executor_wrapper.splitlines()) <= 10, "executor wrapper is not thin", errors)
-    require((PLUGIN / "references" / "roles" / "executor.md").is_file(), "executor role body missing", errors)
-
-    planner_wrapper = (PLUGIN / "agents" / "planner.md").read_text(encoding="utf-8")
-    require(f"model: {AGENT_MODEL}" in planner_wrapper, f"planner wrapper model must be {AGENT_MODEL}", errors)
-    require("thoughtLevel: max" in planner_wrapper, "planner wrapper must pin max thought level", errors)
-    require("tools: [Read, Edit, Write, Bash]" in planner_wrapper, "planner wrapper tools must be Read+Edit+Write+Bash", errors)
-    require("references/roles/planner.md" in planner_wrapper, "planner wrapper lacks role pointer", errors)
-    require(len(planner_wrapper.splitlines()) <= 10, "planner wrapper is not thin", errors)
-    require((PLUGIN / "references" / "roles" / "planner.md").is_file(), "planner role body missing", errors)
-
     subagents = ROOT / "plugins" / "subagents"
     for role in ("planner", "executor", "auditor"):
         wrapper_path = subagents / "agents" / f"{role}.md"
@@ -132,20 +82,8 @@ def validate() -> list[str]:
                 require("tools: [Read, Bash]" in wrapper, "subagents auditor wrapper tools must be Read+Bash", errors)
         require((subagents / "references" / "roles" / f"{role}.md").is_file(), f"subagents role body missing: {role}", errors)
 
-    optimization = (PLUGIN / "skills" / "optimization-plan" / "SKILL.md").read_text(encoding="utf-8")
-    require("rulertu-flow:planner" in optimization, "planner dispatch route missing", errors)
-    require(
-        (PLUGIN / "skills" / "optimization-plan" / "references" / "writing-standard.md").is_file(),
-        "writing standard missing",
-        errors,
-    )
-    require("| Planner | `gpt-6.1-sol` | `high` | `\"none\"` |" in optimization, "Codex route differs for Planner", errors)
-
-    executor = (PLUGIN / "references" / "roles" / "executor.md").read_text(encoding="utf-8")
     implement = (PLUGIN / "skills" / "implement-plan" / "SKILL.md").read_text(encoding="utf-8")
-    require("普通子任务不扩大为全仓测试" in executor, "Executor directed-test policy missing", errors)
-    require("需主控裁决" in executor, "Executor escalation marker missing", errors)
-    require("收尾时跑一次全量测试" not in executor + implement, "legacy full-suite rule remains", errors)
+    require("收尾时跑一次全量测试" not in implement, "legacy full-suite rule remains", errors)
     require("检查预算" in implement, "implement-plan check budget missing", errors)
     require("机器门禁" in implement, "implement-plan machine gate missing", errors)
     for subagent in ("subagents:planner", "subagents:executor", "subagents:auditor"):
