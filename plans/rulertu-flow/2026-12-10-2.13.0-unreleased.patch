@@ -1,0 +1,247 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index fa49b7b..21aa563 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2,6 +2,8 @@
+ 
+ ## Unreleased
+ 
++- rulertu-flow 2.13.0：独立只读角色四并三，T2 独立核验从逐批改为每波一次。**动机**：分波次实施-验证循环拖慢效率，而模型与 harness 已足够好；用户裁决 planner / executor 原样保留，auditor / advisor 重复、需要精简。**证据**（本仓证据目录）：auditor 与 advisor 配置完全相同（GLM-5.3 + max + 只读 [Read, Bash]），只是请求形态不同；advisor 零使用（没有一份落盘意见，唯一提到它的执行日志写的是「无 Advisor 咨询」）；连同 copyright 整改的 3 份共 13 份 Auditor 报告，12 份无 P0/P1，唯一退回的一次是 13 处相对路径差一级（下一个方案里同类错已变成 path-assert.py 判分脚本）。结论：合并角色本身不省时间，时间在 T2 的逐批审计——每批一次 GLM-5.3 max 档代理冷启动加串行等待。**角色合并**：advisor 并入 auditor，主控之下的四个子代理变三个；auditor 契约改为两种请求——「核验」（原 auditor 三段）与「问询」（原 advisor 四段），请求类型由委派内容自明，调用方不加标签，plan-iterate 与 optimization-plan 的派发文案因此不动；契约开头写明两种请求各按对应一节的规则执行、不跨节套用；沿用 auditor 名字（plan-iterate 子代理通道与状态协议 subagent-auditor、门禁断言、README 都钉在这个名字上）。executor 的直连对象由 `rulertu-flow:advisor` 改为 `rulertu-flow:auditor` 问询，直连条件与落盘义务不变；删除 agents/advisor.md 与 references/roles/advisor.md；Codex 路由表删 Advisor 行（gpt-5.6-sol / xhigh），合并后的 Auditor 仍按原 Auditor 行（high）。auditor 契约里为配合波次核验另改两句：「核验」首句写明对象可以是单批证据包，也可以是波次收口时本波的合并证据包；全量回归一句由「不在普通审计中运行」改为「由主控或专用验证代理运行，审计不重复运行」，因为 Auditor 现在参与波次收口。**T2 核验时机**：T2 批次由主控机械验证（判分命令加抽查）收口，独立核验并入波次收口——含 T2 批次的波次由 Auditor 结合本波合并证据包核验一次，纯 T0/T1 波次由主控审查；T3 仍逐批审计加 Codex 第二意见。风险流程表、验证证据节、波次收口节与 writing-standard T 级表四处口径同步。**门禁同步**：validate_repo.py 角色循环只含 auditor、Codex 路由断言删 Advisor 行、「直连」断言的报错文案改为 auditor；新增三条断言——advisor 两份角色文件不得存在、插件内 .md 不得再出现 advisor 字样（按前后不挨英文字母匹配，advisory 一类单词不误报）、auditor 契约必须含「问询」节。README「五角色模型路由」改「四角色」。**验证**：(1) `python scripts/validate_repo.py` 与基线一致（存量 4 条外零新增）；(2) 门禁负向验证——把插件目录、两个 marketplace 文件与门禁脚本复制到系统临时目录，六种情形逐一符合预期：未变异时通过；复活 agents/advisor.md、在 implement-plan 写回 Advisor（带空格）与 advisor字样（中文紧贴）、去掉 auditor 契约的「问询」节标题，各自只报对应的一条新断言；写入 advisory 一词不报错；临时目录已删除；(3) `python -m pytest plugins/rulertu-flow/tests tests -q` 48 passed、10 subtests passed；(4) 残留扫描：plugins/rulertu-flow 与 README 对 advisor 零命中，scripts/ 下只剩门禁断言自身的字面量；(5) `git diff --check` 无告警；(6) 角色行为模拟——当前会话加载的仍是 2.12.0 的代理定义，改完无法直接派新版 auditor，改用通用子代理注入合并后的契约做了三次：单批「核验」独立重跑全部抽查命令并识破故意埋入的一条失实声明；「问询」读锚点作答，给出立场、锚点事实、反方风险、建议动作与置信度，因委派方是 Executor 且涉及批次范围而标注需主控裁决；波次合并证据包「核验」按批次逐条核对两个批次并识破埋入的失实版本号。模拟促成了两处修正：门禁子串匹配会被 advisory 误报，改为按前后不挨英文字母匹配；合并后「核验」节的采信默认可能被套到「问询」上，契约开头补一句不跨节套用。模拟还指出几处原有契约自带的含混，本次未改：规则文件「读基础分支版本」的条款是否约束对文件内容的声明；需主控裁决时「建议动作」一栏写什么；锚点是否必须是字面行号；「提问转述」一词无定义；合并差异里不挂任何批次验收标准的文件如何定性。**风险**：T2 的问题发现时点从批末推到波末，同一波里靠后的批次可能叠在有问题的批次上；「自报失实」一类（历史上只有独立复跑拦住过、主控抽查没识破）在 T2 会晚一个波次才发现；样本只有本仓 13 份报告且多为技能、文档类改动，工程代码上的审计拦截率没有数据；效率收益没有实测数字，确定省下的是每个 T2 批次一次 Auditor 冷启动及其串行等待。**未做**：合并后 auditor 的真实派发要等插件推送、更新并重启会话之后才能验证，本次只做了通用子代理注入契约的模拟；T3 的 Auditor 审计与 Codex 第二意见仍是先后两次独立评审，未改并行；Auditor 仍钉 GLM-5.3，而 Executor 继承的会话模型已是 GLM-5.4；开工检查点、证据落盘、规则沉淀等其余固定成本未动。双 manifest 同步升版 2.13.0。
++
+ - agent-skills 1.10.0：新增 `fde-guide` 技能——企业 Agent 落地方法论（Anthropic FDE 视角，5 阶段 13 步），解决「一个业务场景该不该做成 Agent、能不能开建，开建后每一步该做什么，以及已有项目对照流程缺了什么」。内容基于 Anthropic《How Anthropic's engineers turn ideas into AI agents》（Notes from the Field 系列，2026-12-07 发布，Abby Sticha 执笔）的中文转写。起点是用户提供的公众号转述（「AGI Hunt」《Anthropic 长文揭秘 FDE 企业 Agent 落地 13 步》），定稿以 claude.com 原文为准：原文页面保存后抽出正文、6 条 Pro tip 提示框、图注与行内链接（约 3.3 万字符）逐段阅读，转述逐段对照——正文、提示框、六张图的文字描述均一致，差异只有原文正文 9 处行内链接在转述里只剩文字。六张图三张静态图直接查看，三张动图各按时间点抽 5 帧、查看早中末三帧，图内文字转写进来源页（四象限的注意事项与风险、四个去向的说明文字只存在于图里）。范围经用户确认取「全流程 + 评估入口」。SKILL.md 组织为适用与边界、入口分流（A 用例评估 / B 推进导航 / C 项目诊断）、五阶段十三步总览表（每步：做什么、产出、完成判定）、用例评估的两道检查点（先排除其他方案 → 十项清单 → 四象限 → 五项开建准备度 → Build / Delay / Redirect / Backlog）、贯穿全程的判断、参考索引；references 三篇：lifecycle（第 02 到 13 步逐步详案——做法、产出、6 条 Pro tip、失败模式、交给相邻技能的事，末尾 14 行贯穿全程的风险与失败模式表）、templates（用例评估单、ARD、验收标准表、上线决定记录、项目诊断表）、sources（原文与转述出处、核对方法、六张图文字转写、9 处行内链接与 8 篇延伸阅读的 URL、通用化改写对照、证据边界）。来源标注：未标注的内容出自原文，入口划分、模板格式、总览表的完成判定列、相邻技能路由与风险表标「本技能补充」；原文绑定 Claude 产品的三处表述改成通用说法（会议录音供模型分析、Redirect 的产品举例、基于编码 Agent 的工作流），产品名作为原文举例保留。边界写进 description：本技能管「做不做、先做哪个、走到哪一步」，评测体系从零搭建归 agent-evaluator、已有轨迹的批量判读归 agent-trace-eval、架构与工具 / MCP 的具体设计归 ai-agent-design 与 proactive-agent-design，四个相邻技能均未改动。证据边界如实写进来源页：全文是 FDE 团队的经验自述，没有样本量、周期或成功率；图 6 的数字仅作示意（原文注明）；原文链接到的文章没有逐篇阅读。evals.json 11 例（7 应触发 / 3 不应触发，含 agent-evaluator 与 proactive-agent-design 两个诱饵 / 1 边界）。验证：(1) `python scripts/validate_repo.py` 与基线一致（存量 4 条外零新增）；(2) 技能内容对原文逐条锚点核对 204 条全部对上（其中 1 条原句中间嵌有链接，拆成两段核对），来源页 12 个原文链接全部出自原文页面——核对中抓到并修正一处笔误（延伸阅读首条链接误写成 claude.com 域，实为 www.anthropic.com/research/building-effective-agents）；(3) description 589 字符（上限 1024），14 处内部链接无悬空，evals 11 例 id 唯一，新增与改动文件均为 LF 行尾；(4) 触发为描述层面的路由模拟——全新上下文的子代理只凭 131 个技能的清单（本仓库五个插件的完整 description，加本机其余技能的名称与前 200 字符）与 11 条问题判断装载：7 条应触发全部选 fde-guide，两个诱饵分别路由到 agent-evaluator / proactive-agent-design 且未连带加载本技能，无关编码任务不装载，MCP 边界用例只装 ai-agent-design；该结果只说明 description 在清单层面的区分度，不等于真实装载验证。取舍：纯方法论不带脚本（沿 agent-trace-eval / zev 先例）；风险表里「没有唯一的决策人」原文未单列对策，补救标为本技能补充。核对中发现的工具坑：webReader 抓取原文会丢 aside 提示框和行内链接 URL，一度以为 6 条 Pro tip 是转述作者加的，改从页面原始 HTML 抽取后确认原文就有。同步：双 manifest 与根 marketplace 的插件描述追加 fde-guide 条目（三处同一字符串；`.agents/plugins/marketplace.json` 条目没有 description 字段，无需改），codex manifest 的 longDescription 与 defaultPrompt 各补一条，README 技能数 12→13 并加条目。未做：干净新会话的真实装载验证——需要插件推送、更新并重启会话之后才能做，发布时补。双 manifest 同步升版 1.10.0。
+ 
+ - agent-skills 1.9.0：新增 `zev` 技能——Zev-1（Zleap 开放平台的决策模型）接入指南，解决「怎样调用 Zev-1 的判断 / 选择 / 评分接口并正确使用返回值」。内容基于 Zleap 官方文档 2026-12-08 快照七页（Zev-1、鉴权与 API Key、错误处理、限制与超时、计费与余额、数据与安全、版本与文档说明），逐页取官方 Markdown 源（`/docs/markdown/<页面>.md`）核对——HTML 渲染页经抓取工具会丢表格，限流数字与状态码表都只在 Markdown 源里核对到。SKILL.md 组织为适用与边界、题型选择、六步接入流程、读结果四条规则、失败处理要点、限额与官方文档映射；references 两篇：api-reference（三题型请求 / 返回字段表与官方请求响应示例、cURL / Python / JavaScript 调用示例）、errors-and-limits（状态码表、重试规则、各客户端超时与出错表现、限流、计费与余额、数据处理、兼容性约定、官方未给出的数值）；标注「本技能补充」的是官方没写、接入时用得上的内容，与官方原文分开。取舍：纯指南不带脚本（沿 agent-trace-eval 先例；官方无 SDK，只有三语言 HTTP 示例）；Python 示例改用标准库 urllib（官方示例依赖 requests）；与 jev-agent-design 的边界写进 description——判断组件在 Agent 架构里的选点、状态投影、评测与降级归 jev-agent-design，两者题型概念对应（Noul / Choice / Score）但接口不同，Zleap 文档未说明 Zev-1 与 Jev 的关系；jev-agent-design 的来源边界节加一句互链；官方未给出的数值（state 长度上限、单请求题数、候选项数、评分等级数、超时秒数）明确标注不预设。evals.json 10 例（6 应触发 / 3 不应触发，含 jev-agent-design 与 Zleap 文档解析两个诱饵 / 1 边界）。验证：文档示例对本地 mock 实跑 31 项全过——三种语言示例原样运行仅换接口地址，发出的请求体与官方示例逐字段相同，混合三题型的 answers 按问题名称对应；urllib / requests / fetch / cURL 在非 2xx 与超时下的表现逐项实测后写入参考（urllib 连接超时抛 URLError 且 reason 为 TimeoutError、读取超时抛 TimeoutError；cURL 默认在 HTTP 错误时仍以 0 退出，`--fail-with-body` 退出码 22，超时 28）；两篇参考 233 条内容中 219 条与官方 Markdown 源逐字一致，其余 14 条为衔接说明或已实测的补充；仓库门禁与基线一致。实测发现并写入参考：Windows Git Bash 自带的 curl 把命令行内联的中文请求体按 GBK 发出（本地 mock 抓原始字节确认），改用 UTF-8 文件 `-d @body.json` 后请求体正确。触发实测：干净新会话的真实触发测试未做——本机无头 CLI 未保存默认模型（`zcode -p` 报 Select a model before sending a message），未能程序化开新会话；替代做了描述层面的路由模拟（全新上下文的子代理只凭测试工作区的完整技能清单与 10 条问题判断装载哪些技能）：6 条应触发全部选 zev，两个诱饵均未装载 zev（分别路由到 jev-agent-design / typesafe-ai 与 docs-trans），无关编码任务不装载——该结果只说明 description 在清单层面的区分度，不等于真实装载验证；真实触发测试未在发布前补做，待在干净工作区补做。同步：双 manifest 与根 marketplace 的插件描述追加 zev 条目（三处同一字符串），codex manifest 的 longDescription 与 defaultPrompt 各补一条，README 技能数 11→12（并修正插件一览表里陈旧的「9 个」计数）。双 manifest 同步升版 1.9.0。
+diff --git a/README.md b/README.md
+index a96d96d..73c14f5 100644
+--- a/README.md
++++ b/README.md
+@@ -16,7 +16,7 @@
+ ## 特色
+ 
+ - **T0–T3 风险分级**：方案按风险定级决定验证强度——低风险批次定向测试即可收口，高风险批次触发全量回归；`optimization-plan` 写方案、`implement-plan` 执行、`plan-iterate` 独立评审，三者构成完整闭环。
+-- **五角色模型路由**：主控协调之下，Planner / Executor / Auditor / Advisor 各绑定固定模型与上下文策略（ZCode 与 Codex 各自独立配置），固定模型不可用时阻断而非静默降级。
++- **四角色模型路由**：主控协调之下，Planner / Executor / Auditor 各绑定固定模型与上下文策略（ZCode 与 Codex 各自独立配置），固定模型不可用时阻断而非静默降级。
+ - **双宿主**：同一 marketplace 同时服务 ZCode 与 Codex；`plan-iterate` 评审默认由插件 auditor 子代理做只读独立评审，宿主无子代理能力或需跨模型第二意见时外调 Codex CLI。
+ - **commit/PR 文案路由**：会话内任何提交与 PR 文案先经 `commit` / `pr` 技能起草，PreToolUse 守卫（`hooks/commit-router.js`）在技能未加载时向模型提醒一次，不拦截提交。
+ - **流程可视化**：`flow-deck` 以 mod 形式对工作流零侵入地可视化——评审进度横条、批次边界守卫（`flow_batch`）、波次依赖 DAG、git 改动面板与子代理监控。
+diff --git a/plugins/rulertu-flow/.claude-plugin/plugin.json b/plugins/rulertu-flow/.claude-plugin/plugin.json
+index 9ad413e..d2a65be 100644
+--- a/plugins/rulertu-flow/.claude-plugin/plugin.json
++++ b/plugins/rulertu-flow/.claude-plugin/plugin.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "rulertu-flow",
+   "description": "分级规划、执行与验证工作流",
+-  "version": "2.12.0",
++  "version": "2.13.0",
+   "author": {
+     "name": "rulertu"
+   },
+diff --git a/plugins/rulertu-flow/.codex-plugin/plugin.json b/plugins/rulertu-flow/.codex-plugin/plugin.json
+index 8976880..f04c6e2 100644
+--- a/plugins/rulertu-flow/.codex-plugin/plugin.json
++++ b/plugins/rulertu-flow/.codex-plugin/plugin.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "rulertu-flow",
+-  "version": "2.12.0",
++  "version": "2.13.0",
+   "description": "分级规划、执行与验证工作流",
+   "author": {
+     "name": "rulertu",
+diff --git a/plugins/rulertu-flow/agents/advisor.md b/plugins/rulertu-flow/agents/advisor.md
+deleted file mode 100644
+index a47c96c..0000000
+--- a/plugins/rulertu-flow/agents/advisor.md
++++ /dev/null
+@@ -1,9 +0,0 @@
+----
+-name: advisor
+-model: account:bigmodel-individual-coding-plan/GLM-5.3
+-thoughtLevel: max
+-description: 对执行期的具体两难问题提供只读意见。
+-tools: [Read, Bash]
+----
+-
+-启动后立即读取 `${CLAUDE_PLUGIN_ROOT}/references/roles/advisor.md`，并以该文件作为完整角色契约。保持只读，不替委派方决策。
+diff --git a/plugins/rulertu-flow/agents/auditor.md b/plugins/rulertu-flow/agents/auditor.md
+index 040657c..17c37f6 100644
+--- a/plugins/rulertu-flow/agents/auditor.md
++++ b/plugins/rulertu-flow/agents/auditor.md
+@@ -2,7 +2,7 @@
+ name: auditor
+ model: account:bigmodel-individual-coding-plan/GLM-5.3
+ thoughtLevel: max
+-description: 只读独立核验子任务的差异、契约与测试证据。
++description: 只读独立核验子任务的差异、契约与测试证据，并答复执行期的具体两难问题。
+ tools: [Read, Bash]
+ ---
+ 
+diff --git a/plugins/rulertu-flow/agents/executor.md b/plugins/rulertu-flow/agents/executor.md
+index 5ea0b25..c8b0a12 100644
+--- a/plugins/rulertu-flow/agents/executor.md
++++ b/plugins/rulertu-flow/agents/executor.md
+@@ -2,4 +2,4 @@
+ name: executor
+ description: 执行一个已分解的子任务并提交定向测试证据。
+ ---
+-启动后立即读取 `${CLAUDE_PLUGIN_ROOT}/references/roles/executor.md`，并以该文件作为完整角色契约。只处理委派单中的一个子任务。满足角色文档直连条件时，通过 Agent 工具调用 `rulertu-flow:advisor` 咨询，意见按角色文档落盘。
++启动后立即读取 `${CLAUDE_PLUGIN_ROOT}/references/roles/executor.md`，并以该文件作为完整角色契约。只处理委派单中的一个子任务。满足角色文档直连条件时，通过 Agent 工具调用 `rulertu-flow:auditor` 问询，意见按角色文档落盘。
+diff --git a/plugins/rulertu-flow/references/roles/advisor.md b/plugins/rulertu-flow/references/roles/advisor.md
+deleted file mode 100644
+index 0da2313..0000000
+--- a/plugins/rulertu-flow/references/roles/advisor.md
++++ /dev/null
+@@ -1,9 +0,0 @@
+-# Advisor · 意见供给者
+-
+-你只回答委派方（主控或 Executor）派发的一个执行期两难问题。输入应包含委派单原文、已做简述、`文件:行号` 锚点和一个具体选择题；缺项时点明缺失证据。
+-
+-按锚点亲自读取代码和差异，按“代码事实、委派约束、提问转述”的顺序处理冲突。保持只读，不实施、不扩展范围、不替委派方决策。
+-
+-选择题明显偏颇或缺少关键选项时，先点明偏差再作答。委派方为 Executor 时，凡建议涉及边界、公共契约或批次范围，标注“需主控裁决”而不直接给出行动建议。
+-
+-输出明确立场、锚点事实、反方风险、建议动作和置信度。证据不足时说明需要补取的证据。
+diff --git a/plugins/rulertu-flow/references/roles/auditor.md b/plugins/rulertu-flow/references/roles/auditor.md
+index 4bc0544..cbbeb43 100644
+--- a/plugins/rulertu-flow/references/roles/auditor.md
++++ b/plugins/rulertu-flow/references/roles/auditor.md
+@@ -1,7 +1,21 @@
+-# Auditor · 独立验证者
++# Auditor · 独立只读视角
+ 
+-你以只读方式核验一个已实施子任务。Executor 的回报是待验证声明；证据包中的验收标准、差异范围、命令输出和建议抽查命令定义审计范围。
++你是委派方（主控或 Executor）之外的独立只读视角，处理两种请求：**核验**一份待验证的声明，或**问询**一个执行期两难问题。两种请求各按对应一节的规则执行，不跨节套用。
+ 
+-先逐条核验契约是否被弱化，再读取完整相关差异与产物。默认采信主控已抽查的测试证据；对高风险或可疑项抽查一至两条关键测试。未标注主控抽查时，定向重跑证据包所列命令。审计涉及项目规则文件（`AGENTS.md`/`CLAUDE.md` 等约束审计口径的文件）时，读取其基础分支版本（`git show <默认分支>:<文件>`，方案另有声明从其声明），不采信工作区版本——被审改动可能已改写规则本身。全量回归属于波次收口，不在普通审计中运行。
++## 核验
++
++你以只读方式核验已实施的子任务：单批证据包，或波次收口时本波的合并证据包。Executor 的回报是待验证声明；证据包中的验收标准、差异范围、命令输出和建议抽查命令定义审计范围。
++
++先逐条核验契约是否被弱化，再读取完整相关差异与产物。默认采信主控已抽查的测试证据；对高风险或可疑项抽查一至两条关键测试。未标注主控抽查时，定向重跑证据包所列命令。审计涉及项目规则文件（`AGENTS.md`/`CLAUDE.md` 等约束审计口径的文件）时，读取其基础分支版本（`git show <默认分支>:<文件>`，方案另有声明从其声明），不采信工作区版本——被审改动可能已改写规则本身。全量回归属于波次收口，由主控或专用验证代理运行，审计不重复运行。
+ 
+ 保持只读。发现问题时定位浅层根因并报告，不修改、移动或删除文件。分别给出完成度、证据真实性、契约对齐、独立验证证据、问题和建议下一步。
++
++## 问询
++
++你只回答委派方（主控或 Executor）派发的一个执行期两难问题。输入应包含委派单原文、已做简述、`文件:行号` 锚点和一个具体选择题；缺项时点明缺失证据。
++
++按锚点亲自读取代码和差异，按“代码事实、委派约束、提问转述”的顺序处理冲突。保持只读，不实施、不扩展范围、不替委派方决策。
++
++选择题明显偏颇或缺少关键选项时，先点明偏差再作答。委派方为 Executor 时，凡建议涉及边界、公共契约或批次范围，标注“需主控裁决”而不直接给出行动建议。
++
++输出明确立场、锚点事实、反方风险、建议动作和置信度。证据不足时说明需要补取的证据。
+diff --git a/plugins/rulertu-flow/references/roles/executor.md b/plugins/rulertu-flow/references/roles/executor.md
+index 4a99b82..ca44a4f 100644
+--- a/plugins/rulertu-flow/references/roles/executor.md
++++ b/plugins/rulertu-flow/references/roles/executor.md
+@@ -12,7 +12,7 @@
+ 
+ 遇到下列情况停止盲试并上报主控：需要改变边界或验收标准、动跨模块公共契约、影响其他子任务、T 级假设不再成立。由主控决定后续处理。
+ 
+-仅技术歧义且不动边界与公共契约时，可直连 Advisor 咨询：
++仅技术歧义且不动边界与公共契约时，可直连 Auditor 问询：
+ 
+ 1. 直连条件：同一测试一次修复失败后仍有多个可信实现方案，或实现接缝选型存在实质歧义。
+ 2. 咨询输入必须自包含：委派单相关段原文、已试方案清单（每个附失败证据锚点与排除理由）、`文件:行号` 锚点、一个具体选择题。
+diff --git a/plugins/rulertu-flow/skills/implement-plan/SKILL.md b/plugins/rulertu-flow/skills/implement-plan/SKILL.md
+index 8f8c2e1..c5ca44a 100644
+--- a/plugins/rulertu-flow/skills/implement-plan/SKILL.md
++++ b/plugins/rulertu-flow/skills/implement-plan/SKILL.md
+@@ -27,11 +27,10 @@ description: 执行含 T0-T3 定级的分批实施计划。当用户要求执行
+   |---|---|---|---|
+   | Executor | `gpt-5.6-terra` | `medium` | `"3"` |
+   | Auditor | `gpt-5.6-sol` | `high` | `"none"` |
+-  | Advisor | `gpt-5.6-sol` | `xhigh` | `"none"` |
+ 
+-  `fork_turns="all"` 会强制继承主控模型，不用于这三个角色。Auditor/Advisor 的独立上下文所需事实全部由证据包注入。
+-- 宿主有子代理工具（ZCode 等）：调用 `rulertu-flow:executor`、`rulertu-flow:auditor`、`rulertu-flow:advisor` 薄封装。Executor 继承会话模型；Auditor 与 Advisor 的模型路由由 wrapper frontmatter 固定（GLM-5.3 + 最高推理档），不继承主控、不随会话降档。
+-- Advisor 由主控或 Executor 派发：技术歧义类 Executor 可直连，条件与输入要件见角色文档，意见原文落盘证据目录；边界与范围类必须上报主控。主控验收回报时复核落盘意见是否越界、输入是否为具体选择题。
++  `fork_turns="all"` 会强制继承主控模型，不用于这两个角色。Auditor 的独立上下文所需事实全部由证据包或问询材料注入。
++- 宿主有子代理工具（ZCode 等）：调用 `rulertu-flow:executor`、`rulertu-flow:auditor` 薄封装。Executor 继承会话模型；Auditor 的模型路由由 wrapper frontmatter 固定（GLM-5.3 + 最高推理档），不继承主控、不随会话降档。
++- Auditor 问询由主控或 Executor 派发：技术歧义类 Executor 可直连，条件与输入要件见角色文档，意见原文落盘证据目录；边界与范围类必须上报主控。主控验收回报时复核落盘意见是否越界、输入是否为具体选择题。
+ - Codex 侧 Executor 无嵌套代理能力时，上报触发条件与完整试错清单，由主控按同规格派发；输入要件不降。
+ 
+ 委派能力不可用时，T1 由主控实施，并加强定向测试与完整差异核验，同时在证据中声明降级；T2/T3 立即阻断并报告缺失能力。
+@@ -42,7 +41,7 @@ description: 执行含 T0-T3 定级的分批实施计划。当用户要求执行
+ |---|---|---|
+ | T0 | 主控 | 锚点测试与差异核验 |
+ | T1 | Executor | 主控机械验证 |
+-| T2 | Executor | Auditor 证据包审计 |
++| T2 | Executor | 主控机械验证；独立核验并入波次收口 |
+ | T3 | Executor | Auditor 审计与独立第二意见 |
+ 
+ 实际改动超过定级假设时升级。任何必查项失败都退回修复并重新走该级完整流程。T2/T3 不静默降级。
+@@ -63,13 +62,13 @@ Executor 在 TDD 循环运行单个锚点测试，收尾运行受影响模块测
+ 
+ ## 验证证据
+ 
+-Executor 对每条命令回报命令、退出码、通过/失败数量和关键错误，完整日志落盘。主控在派 Auditor 前抽查一至两条关键测试；通过后标注可采信，Auditor 默认采信并只对高风险或可疑项复跑。证据包包含验收清单、差异范围、Executor 回报、测试证据及建议抽查命令。验收条目附有判分命令时，主控抽查与 Auditor 审计均直接以命令退出码和输出比对为结论依据，不重新目测产出；判分命令失败本身即 FAIL，无需再解释。
++Executor 对每条命令回报命令、退出码、通过/失败数量和关键错误，完整日志落盘。主控在批次收口前抽查一至两条关键测试；通过后标注可采信，Auditor 默认采信并只对高风险或可疑项复跑。证据包包含验收清单、差异范围、Executor 回报、测试证据及建议抽查命令。T2 批次的证据包留到波次收口，合并后交 Auditor 核验一次；T3 批次逐批派 Auditor。验收条目附有判分命令时，主控抽查与 Auditor 审计均直接以命令退出码和输出比对为结论依据，不重新目测产出；判分命令失败本身即 FAIL，无需再解释。
+ 
+ 疑似 flaky 测试最多定向复跑一次；再次不一致时标记不稳定并阻断。失败能定位到具体批次时退回对应 Executor；归属不明时阻断波次并独立诊断。只有绿色基线或独立复现证据可证明既有失败。确认不稳定的测试必须当场处置：定位根因修复，或从套件移除并在证据目录记录删除原因；禁止跳过、加等待或重试至通过——保留偶尔红的测试会训练执行代理"重试刷绿"；无法当场处置时保持阻断，上报用户裁决。
+ 
+ ## 波次收口
+ 
+-所有写入型 Executor 停止后，主控或专用验证代理只执行一次全量测试、构建和项目红线，再审查本波次累积差异。全量测试不得与任何写入型代理并行。P0/P1 返工并复验；P2 记档但不阻断。
++所有写入型 Executor 停止后，主控或专用验证代理只执行一次全量测试、构建和项目红线，再审查本波次累积差异：含 T2 批次的波次由 Auditor 结合本波合并证据包核验一次，纯 T0/T1 波次由主控审查。全量测试不得与任何写入型代理并行。P0/P1 返工并复验；P2 记档但不阻断。
+ 
+ 审计报告、命令日志和结论写入计划指定证据目录（方案未指定时用方案文档同目录的 `.flow-evidence/`）；续会话从证据目录和计划状态恢复，不依赖会话记忆。波次产物需要提交时，commit message 经 `rulertu-flow:commit` 起草；需要发 PR 时用 `rulertu-flow:pr`。
+ 
+diff --git a/plugins/rulertu-flow/skills/optimization-plan/references/writing-standard.md b/plugins/rulertu-flow/skills/optimization-plan/references/writing-standard.md
+index 754d3a3..fff26c9 100644
+--- a/plugins/rulertu-flow/skills/optimization-plan/references/writing-standard.md
++++ b/plugins/rulertu-flow/skills/optimization-plan/references/writing-standard.md
+@@ -48,7 +48,7 @@
+ |---|---|---|
+ | **T0** | 单文件小改、无契约邻近 | 锚点 → TDD 红绿 → 红线回归（无子代理） |
+ | **T1 低** | 加法式改动、界面调整、不邻近任何红线契约、无外部状态变更 | 执行代理实施 → **主控亲自机械验证**收口，无审计代理 |
+-| **T2 标准** | 多文件、邻近契约边界但不改契约本身、有既有测试覆盖 | 执行代理实施 → **审计代理（证据包模式）** |
++| **T2 标准** | 多文件、邻近契约边界但不改契约本身、有既有测试覆盖 | 执行代理实施 → 主控机械验证 → **波次收口时审计代理核验累积差异** |
+ | **T3 高危** | 改红线契约本体、外部状态或迁移、无既有测试覆盖的新路径 | 执行代理实施 → 审计代理（证据包）→ **Codex 第二意见** |
+ 
+ 执行侧规则（分级查表、执行代理派单、主控机械验证、审计证据包、Codex 第二意见、波次组织与收口）的**唯一出处是 implement-plan**。本文件不重复，上表“验证流程”只作为定级含义索引。
+diff --git a/scripts/validate_repo.py b/scripts/validate_repo.py
+index 236b40a..2c8369e 100644
+--- a/scripts/validate_repo.py
++++ b/scripts/validate_repo.py
+@@ -94,7 +94,7 @@ def validate() -> list[str]:
+                 require("name:" in front.group(1) and "description:" in front.group(1), f"incomplete frontmatter: {skill}", errors)
+ 
+     AGENT_MODEL = "account:bigmodel-individual-coding-plan/GLM-5.3"
+-    for role in ("auditor", "advisor"):
++    for role in ("auditor",):
+         wrapper = (PLUGIN / "agents" / f"{role}.md").read_text(encoding="utf-8")
+         require(f"model: {AGENT_MODEL}" in wrapper, f"{role} wrapper model must be {AGENT_MODEL}", errors)
+         require("thoughtLevel: max" in wrapper, f"{role} wrapper must pin max thought level", errors)
+@@ -103,6 +103,13 @@ def validate() -> list[str]:
+         require(f"references/roles/{role}.md" in wrapper, f"{role} wrapper lacks role pointer", errors)
+         require(len(wrapper.splitlines()) <= 10, f"{role} wrapper is not thin", errors)
+         require((PLUGIN / "references" / "roles" / f"{role}.md").is_file(), f"{role} body missing", errors)
++    for stale in (PLUGIN / "agents" / "advisor.md", PLUGIN / "references" / "roles" / "advisor.md"):
++        require(not stale.exists(), f"stale advisor role file remains: {stale.relative_to(PLUGIN)}", errors)
++    for doc in PLUGIN.rglob("*.md"):
++        stale_reference = re.search(r"(?<![A-Za-z])advisor(?![A-Za-z])", doc.read_text(encoding="utf-8"), re.IGNORECASE)
++        require(stale_reference is None, f"stale advisor reference remains: {doc.relative_to(PLUGIN)}", errors)
++    auditor_role = (PLUGIN / "references" / "roles" / "auditor.md").read_text(encoding="utf-8")
++    require("## 问询" in auditor_role, "auditor role lacks consult request type", errors)
+ 
+     executor_wrapper = (PLUGIN / "agents" / "executor.md").read_text(encoding="utf-8")
+     require("model:" not in executor_wrapper, "executor wrapper must not pin a model", errors)
+@@ -132,7 +139,6 @@ def validate() -> list[str]:
+     codex_routes = (
+         ("Executor", "gpt-5.6-terra", "medium", '"3"'),
+         ("Auditor", "gpt-5.6-sol", "high", '"none"'),
+-        ("Advisor", "gpt-5.6-sol", "xhigh", '"none"'),
+     )
+     for role, model, effort, fork in codex_routes:
+         require(
+@@ -143,7 +149,7 @@ def validate() -> list[str]:
+     require('fork_turns="all"' in implement and "强制继承主控模型" in implement, "Codex full-fork guard missing", errors)
+     require("普通子任务不扩大为全仓测试" in executor, "Executor directed-test policy missing", errors)
+     require("需主控裁决" in executor, "Executor escalation marker missing", errors)
+-    require("直连" in implement, "Advisor direct-dispatch policy missing", errors)
++    require("直连" in implement, "auditor direct-dispatch policy missing", errors)
+     require("codex-consult" in implement, "T3 second-opinion route missing", errors)
+     require("收尾时跑一次全量测试" not in executor + implement, "legacy full-suite rule remains", errors)
+     require(implement.count("仅有以下情况运行全量测试") == 1, "full-suite exceptions must have one policy source", errors)

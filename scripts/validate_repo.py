@@ -118,6 +118,20 @@ def validate() -> list[str]:
     require(len(planner_wrapper.splitlines()) <= 10, "planner wrapper is not thin", errors)
     require((PLUGIN / "references" / "roles" / "planner.md").is_file(), "planner role body missing", errors)
 
+    subagents = ROOT / "plugins" / "subagents"
+    for role in ("planner", "executor", "auditor"):
+        wrapper_path = subagents / "agents" / f"{role}.md"
+        require(wrapper_path.is_file(), f"subagents wrapper missing: {role}", errors)
+        if wrapper_path.is_file():
+            wrapper = wrapper_path.read_text(encoding="utf-8")
+            require("model:" not in wrapper, f"subagents {role} wrapper must not pin a model", errors)
+            require("thoughtLevel:" not in wrapper, f"subagents {role} wrapper must not pin a thought level", errors)
+            require(f"references/roles/{role}.md" in wrapper, f"subagents {role} wrapper lacks role pointer", errors)
+            require(len(wrapper.splitlines()) <= 10, f"subagents {role} wrapper is not thin", errors)
+            if role == "auditor":
+                require("tools: [Read, Bash]" in wrapper, "subagents auditor wrapper tools must be Read+Bash", errors)
+        require((subagents / "references" / "roles" / f"{role}.md").is_file(), f"subagents role body missing: {role}", errors)
+
     optimization = (PLUGIN / "skills" / "optimization-plan" / "SKILL.md").read_text(encoding="utf-8")
     require("rulertu-flow:planner" in optimization, "planner dispatch route missing", errors)
     require(
@@ -129,24 +143,15 @@ def validate() -> list[str]:
 
     executor = (PLUGIN / "references" / "roles" / "executor.md").read_text(encoding="utf-8")
     implement = (PLUGIN / "skills" / "implement-plan" / "SKILL.md").read_text(encoding="utf-8")
-    codex_routes = (
-        ("Executor", "gpt-5.6-terra", "medium", '"3"'),
-        ("Auditor", "gpt-5.6-sol", "high", '"none"'),
-        ("Advisor", "gpt-5.6-sol", "xhigh", '"none"'),
-    )
-    for role, model, effort, fork in codex_routes:
-        require(
-            f"| {role} | `{model}` | `{effort}` | `{fork}` |" in implement,
-            f"Codex route differs for {role}",
-            errors,
-        )
-    require('fork_turns="all"' in implement and "强制继承主控模型" in implement, "Codex full-fork guard missing", errors)
     require("普通子任务不扩大为全仓测试" in executor, "Executor directed-test policy missing", errors)
     require("需主控裁决" in executor, "Executor escalation marker missing", errors)
-    require("直连" in implement, "Advisor direct-dispatch policy missing", errors)
-    require("codex-consult" in implement, "T3 second-opinion route missing", errors)
     require("收尾时跑一次全量测试" not in executor + implement, "legacy full-suite rule remains", errors)
-    require(implement.count("仅有以下情况运行全量测试") == 1, "full-suite exceptions must have one policy source", errors)
+    require("检查预算" in implement, "implement-plan check budget missing", errors)
+    require("机器门禁" in implement, "implement-plan machine gate missing", errors)
+    for subagent in ("subagents:planner", "subagents:executor", "subagents:auditor"):
+        require(subagent in implement, f"implement-plan must cite {subagent}", errors)
+    require("codex_exec.py" in implement, "implement-plan must route Codex via codex_exec.py", errors)
+    require("rulertu-flow:executor" not in implement, "implement-plan must not route to rulertu-flow executors", errors)
     for stale in (ROOT / "skills", ROOT / "agents", ROOT / ".codex-plugin"):
         require(not stale.exists(), f"stale root layout remains: {stale.name}", errors)
     return errors
