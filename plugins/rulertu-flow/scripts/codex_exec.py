@@ -1,4 +1,4 @@
-"""Plugin-level Codex CLI exec layer, shared by codex-consult and plan-iterate.
+"""Plugin-level Codex CLI exec layer, shared by plugin skills.
 
 Usage: codex_exec.py <output> <prompt> [session-id]
 """
