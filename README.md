@@ -15,9 +15,9 @@
 
 ## 特色
 
-- **T0–T3 风险分级**：方案按风险定级决定验证强度——低风险批次定向测试即可收口，高风险批次触发全量回归；`optimization-plan` 写方案、`implement-plan` 执行、`plan-iterate` 独立评审，三者构成完整闭环。
-- **五角色模型路由**：主控协调之下，Planner / Executor / Auditor / Advisor 各绑定固定模型与上下文策略（ZCode 与 Codex 各自独立配置），固定模型不可用时阻断而非静默降级。
-- **双宿主**：同一 marketplace 同时服务 ZCode 与 Codex；`plan-iterate` 评审默认由插件 auditor 子代理做只读独立评审，宿主无子代理能力或需跨模型第二意见时外调 Codex CLI。
+- **T0–T3 风险分级**：方案按风险定级决定验证强度——低风险批次定向测试即可收口，高风险批次触发全量回归；`implement-plan` 按 planner/executor/auditor 三个子代理并发实施已定稿方案。
+- **提交即验证**：三个子代理不钉模型、继承会话模型与推理档；验证前置到提交之前——判分命令全绿才允许提交，机器门禁在每次合并后由主控执行；模型或契约不可用时阻断报告，不静默降级。
+- **双宿主**：同一 marketplace 同时服务 ZCode 与 Codex；独立评审由 auditor 子代理只读执行，需要跨模型第二意见或只读咨询时经 `codex-cli` 外调 Codex CLI。
 - **commit/PR 文案路由**：会话内任何提交与 PR 文案先经 `commit` / `pr` 技能起草，PreToolUse 守卫（`hooks/commit-router.js`）在技能未加载时向模型提醒一次，不拦截提交。
 - **流程可视化**：`flow-deck` 以 mod 形式对工作流零侵入地可视化——评审进度横条、批次边界守卫（`flow_batch`）、波次依赖 DAG、git 改动面板与子代理监控。
 
@@ -53,13 +53,10 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 ## rulertu-flow：工作流引擎
 
-八个技能：
+五个技能：
 
-- `optimization-plan`：需求需要至少两个有依赖关系的批次时，主控调研澄清后派 planner 代理成稿并定级。
-- `implement-plan`：执行一份已有 T0–T3 定级的分批方案。
-- `plan-iterate`：独立评审与迭代方案文档；不用于代码 diff review。
-- `codex-consult`：外调 Codex CLI 只读沙箱获取跨模型第二意见；任意任务 prompt，plan-iterate 评审通道与 implement-plan T3 复用同一执行层。
-- `codex-cli`：直接驱动 Codex CLI 的通用指南——写任务、指定模型与思考档、会话保持与管理、profile 与环境诊断；只读意见通道覆盖不了的场景归此。
+- `implement-plan`：用 planner/executor/auditor 三个子代理并发实施一份已定稿方案——拆单元图、worktree 并发实施、提交即验证，产出一条集成分支。
+- `codex-cli`：直接驱动 Codex CLI 的通用指南——非交互执行、会话保持与管理、指定模型与思考档、沙箱分级、profile 与环境诊断；跨模型第二意见、只读咨询、方案评审归此。
 - `commit`：依据实际改动起草或改写提交说明，标题写具体变化，正文按需解释原因与约束。
 - `pr`：依据最终 diff 起草或改写 PR 标题与正文，说明问题、行为变化和实际验证结果。
 - `update`：更新本机 ZCode 工具链的外部组件。
@@ -67,8 +64,6 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 `commit` 和 `pr` 默认用中文面向项目维护者写作，用户与目标仓库的明确要求优先。二者专注于文案，实际提交、推送或创建与更新 PR 沿用会话中已有授权。可直接要求"为暂存改动写 commit message"或"为当前分支写 PR 标题和正文"。
 
 两个技能同时承担会话内的文案路由：任何 `git commit`、PR 创建或更新的文案先经对应技能起草，完成其他任务需要提交时主动提醒。插件附带 PreToolUse 守卫（`hooks/commit-router.js`），在 transcript 未见技能加载时向模型提醒一次，不拦截提交。
-
-`plan-iterate` 评审按宿主能力选通道：默认由插件 `auditor` 子代理做只读独立评审（每轮独立派发）；宿主无子代理能力或用户要求跨模型第二意见时，外调 Codex CLI 只读沙箱。两种通道使用相同 schema、8.5 分门槛、最多五轮状态机；Codex 外调需要用户明确授权且 codex CLI 已登录。
 
 ## work-skills：日常工作技能
 
@@ -133,7 +128,7 @@ python -m pytest plugins/copyright-skills/tests -q
 - `/flow` 面板：评审轮次与评分趋势、执行阶段进度、波次依赖 DAG（按批三态着色）、git 改动面板、子代理运行状态
 - 批次边界守卫：每批派单后经 `flow_batch` 声明允许改动的文件集合，越界 Edit/Write 按 `guardMode` 提醒或拦截
 - 执行期进度上报：`flow_report` 各阶段上报，输入框横条实时显示批次/T 级/验证进度，跨会话可恢复
-- 评审进度：`plan-iterate` 评审文件落盘即弹 toast，statusline 常驻当前评审摘要
+- 评审进度：评审文件落盘即弹 toast，statusline 常驻当前评审摘要
 
 详见 [plugins/flow-deck/README.md](plugins/flow-deck/README.md)。
 
