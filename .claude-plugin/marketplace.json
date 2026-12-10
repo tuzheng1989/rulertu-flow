@@ -34,6 +34,11 @@
       "name": "rulertu-frontend",
       "source": "./plugins/rulertu-frontend",
       "description": "前端开发工程师：界面开发、前端排障、性能优化与浏览器验收"
+    },
+    {
+      "name": "subagents",
+      "source": "./plugins/subagents",
+      "description": "通用子代理：planner 拆解方案成单元图、executor 在独立 worktree 实施单元、auditor 只读独立评审"
     }
   ]
 }

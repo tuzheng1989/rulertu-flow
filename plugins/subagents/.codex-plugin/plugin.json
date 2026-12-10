@@ -1,0 +1,12 @@
+{
+  "name": "subagents",
+  "version": "1.0.0",
+  "description": "通用子代理：planner 拆解方案成单元图、executor 在独立 worktree 实施单元、auditor 只读独立评审",
+  "author": {
+    "name": "rulertu",
+    "url": "https://github.com/tuzheng1989"
+  },
+  "homepage": "https://github.com/tuzheng1989/rulertu-flow",
+  "repository": "https://github.com/tuzheng1989/rulertu-flow",
+  "agents": "./agents/"
+}
