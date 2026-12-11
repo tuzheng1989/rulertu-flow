@@ -19,9 +19,9 @@ description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex ex
 ## 授权与安全
 
 - 用户点名 Codex/GPT 时直接跑；agent 自发外调（如想拿第二意见）先说明意图，征得同意再跑。
-- `codex exec` 会把 prompt 与所指向目录的内容发往 OpenAI 服务端并消耗 Codex 账号配额；涉密内容不外调。
+- `codex exec` 会把 prompt 和任务读取的文件内容发往当前 profile 配置的服务端。默认 profile 消耗 Codex 账号配额。涉密内容不外调。
 - 沙箱默认 `read-only`；`workspace-write` 仅在用户明确要求改动时使用，并说清可写范围（可 `--add-dir <DIR>` 追加可写目录）。`danger-full-access` 与 `--dangerously-bypass-approvals-and-sandbox` 禁用。
-- 模型不可用时阻断并报告，不静默换模型。
+- 模型不可用时报告原因。GPT 用量受限时按「选择模型与思考档」处理。
 
 ## 前置检查
 
@@ -64,16 +64,19 @@ codex exec -s read-only -C <目标目录> --json -o <last.md> "<任务指令>" >
 
 会话族命令：`codex exec fork <id> "<prompt>"` 分叉新会话；`codex queue <id> "<msg>"` 排队消息；`codex archive`/`codex delete <id|名称>` 归档清理。`codex resume`/`codex agents` 是交互式选择器，agent 场景不可用。
 
-## 指定模型与思考档
+## 选择模型与思考档
 
-```bash
-codex exec -m gpt-5.6-terra ...          # 模型：-m/--model（env MODEL）
-codex exec -m gpt-5.6-sol -c model_reasoning_effort=high ...   # 思考档：配置覆盖
-```
+用户指定模型、思考档或 profile 时，按其指示执行。其余任务按场景选用下表。把参数追加到本技能的执行骨架，沿用对应的沙箱、目标目录和输出选项。
 
-- 思考档取值 `minimal|low|medium|high|xhigh`，**没有独立 `--effort` 旗**，一律 `-c model_reasoning_effort=<档>`。
-- `-c key=value` 值按 TOML 解析、解析失败回退原始字符串，裸词（如 `high`）直接可用。
-- 本机常用模型：`gpt-5.6-terra`（执行）、`gpt-5.6-sol`（评审/裁决）。
+| 场景 | 首选参数（默认 profile） | GPT 用量受限后的回退参数 |
+|---|---|---|
+| 大多数需要第二意见的独立审计 | `-m gpt-6.1-sol -c model_reasoning_effort=high` | `-p glm -m glm-5.4 -c model_reasoning_effort=max` |
+| 极度复杂问题的推理与求解 | `-m gpt-6.2-astra -c model_reasoning_effort=high` | 未配置，报告用量限制 |
+| 日常普通任务 | `-m gpt-6.2-sol -c model_reasoning_effort=medium` | `-p glm -m glm-5.3-flash -c model_reasoning_effort=max` |
+
+- 默认 profile 省略 `-p`。GLM 回退通过 `-p glm` 加载本机 profile。
+- 收到明确的 GPT 用量或配额限制时，若用户未锁定配置，按表中同一场景的参数继续任务。写任务已部分执行时，先检查工作区和事件流，再把剩余步骤交给回退模型。汇报时说明回退原因和实际使用的模型。用户锁定配置、对应场景未配置回退或回退失败时，报告阻塞原因。
+- `-m`（`--model`）指定模型，`-c model_reasoning_effort=<档>` 指定思考档。裸词如 `high`、`max` 可直接传给 `-c`，具体取值由模型和 profile 支持情况决定。
 
 ## 场景速查
 
