@@ -11,10 +11,10 @@ description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex ex
 
 | 需求 | 归属 |
 |---|---|
-| 跨模型第二意见、只读咨询、implement-plan T3 独立意见、方案文档评审 | 本技能 |
+| 跨模型第二意见、只读咨询、implement-plan 开工前评审与收尾终审、方案文档评审 | 本技能 |
 | 写任务、指定模型/思考档、会话管理、profile/登录诊断等直接驱动 | 本技能 |
 
-只读问询与直接驱动共用执行层 scripts/codex_exec.py：只读沙箱外调、协议化退出码、产物自动落盘。
+只读问询与直接驱动共用执行层 scripts/codex_exec.py：只读沙箱外调、协议化退出码、产物自动落盘。退出码语义：0 成功 / 2 输入错误 / 3 外部进程失败（可重试一次） / 4 协议输出或 session ID 缺失。
 
 ## 授权与安全
 
@@ -73,7 +73,7 @@ codex exec -m gpt-5.6-sol -c model_reasoning_effort=high ...   # 思考档：配
 
 - 思考档取值 `minimal|low|medium|high|xhigh`，**没有独立 `--effort` 旗**，一律 `-c model_reasoning_effort=<档>`。
 - `-c key=value` 值按 TOML 解析、解析失败回退原始字符串，裸词（如 `high`）直接可用。
-- 本机常用模型：`gpt-5.6-terra`（执行）、`gpt-5.6-sol`（评审/裁决），与 implement-plan 角色路由同源。
+- 本机常用模型：`gpt-5.6-terra`（执行）、`gpt-5.6-sol`（评审/裁决）。
 
 ## 场景速查
 

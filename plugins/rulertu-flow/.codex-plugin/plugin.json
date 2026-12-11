@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "Rulertu Flow",
     "shortDescription": "分级规划、执行与验证工作流",
-    "longDescription": "以 T0-T3 风险分级组织多批次计划、任务执行、独立审计和方案迭代。",
+    "longDescription": "三子代理并发实施已定稿方案：拆单元图、分批实施与独立验证，产出一条集成分支。",
     "developerName": "rulertu",
     "category": "Developer Tools",
     "capabilities": [
@@ -21,9 +21,9 @@
       "Review"
     ],
     "defaultPrompt": [
-      "为这个仓库制定分批优化方案。",
+      "为这个仓库实施一份已定稿的方案。",
       "按既定方案实施下一批次。",
-      "独立评审并迭代当前方案。"
+      "用 Codex 对一份方案或代码做只读评审。"
     ]
   }
 }
