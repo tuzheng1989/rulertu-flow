@@ -1,21 +1,22 @@
 # Rulertu Flow 2.0
 
-面向 ZCode 与 Codex 双宿主的个人插件市场（marketplace），包含六个互相独立的插件：从 T0–T3 风险分级的工作流引擎，到 Agent 工程、知识产权申报、前端开发与日常工作技能。按需选装，互不依赖。
+面向 ZCode 与 Codex 双宿主的个人插件市场（marketplace），包含七个互相独立的插件：从提交即验证的三子代理并发实施工作流，到 Agent 工程、知识产权申报、前端开发、通用子代理与日常工作技能。按需选装。
 
 ## 插件一览
 
 | 插件 | 定位 |
 |------|------|
-| `rulertu-flow` | 工作流引擎：T0–T3 风险分级的方案编写、分批实施与独立验证，配 commit/PR 文案技能与提交守卫 |
+| `rulertu-flow` | 工作流引擎：三子代理并发实施已定稿方案——拆单元图、分批实施与独立验证，配 commit/PR 文案技能与提交守卫 |
 | `work-skills` | 22 个日常工作技能：阅读研究、思维工具、写作改写、文档转换、工作总结 |
 | `agent-skills` | 13 个 Agent 工程技能：Agent 设计知识包、Jev 社区实践、主动型 Agent 架构、评测、DeepAgents、检索指南、Zev-1 决策模型接入、企业落地 FDE 方法论 |
 | `copyright-skills` | 5 个知识产权申报技能：软著材料生成与合规预审、专利分析与交底书 |
 | `rulertu-frontend` | 前端开发工程师代理 + 6 个配套技能（z.ai 官方技能包，Apache-2.0） |
 | `flow-deck` | 工作流可视化仪表盘：评审进度、批次守卫、依赖 DAG、git 状态与子代理监控 |
+| `subagents` | 通用子代理：planner 拆解方案成单元图、executor 在独立 worktree 实施单元、auditor 只读独立评审 |
 
 ## 特色
 
-- **T0–T3 风险分级**：方案按风险定级决定验证强度——低风险批次定向测试即可收口，高风险批次触发全量回归；`implement-plan` 按 planner/executor/auditor 三个子代理并发实施已定稿方案。
+- **验证门禁**：每次合并后由主控执行全量机器门禁（判分命令、全量测试、构建与静态检查），高危单元合并前 auditor 定向评审该单元差异；`implement-plan` 按 planner/executor/auditor 三个子代理并发实施已定稿方案。
 - **提交即验证**：三个子代理不钉模型、继承会话模型与推理档；验证前置到提交之前——判分命令全绿才允许提交，机器门禁在每次合并后由主控执行；模型或契约不可用时阻断报告，不静默降级。
 - **双宿主**：同一 marketplace 同时服务 ZCode 与 Codex；独立评审由 auditor 子代理只读执行，需要跨模型第二意见或只读咨询时经 `codex-cli` 外调 Codex CLI。
 - **commit/PR 文案路由**：会话内任何提交与 PR 文案先经 `commit` / `pr` 技能起草，PreToolUse 守卫（`hooks/commit-router.js`）在技能未加载时向模型提醒一次，不拦截提交。
@@ -40,7 +41,7 @@ zcode plugins install rulertu-flow@rulertu-flow
 
 ## 选择性与安装范围
 
-六个插件互相独立，按需单独安装，同时支持用户全局与项目级两种范围。
+七个插件互相独立，按需单独安装，同时支持用户全局与项目级两种范围。
 
 ZCode：安装时用 `-s` 指定范围——`user`（本用户全局，默认）、`project`（随当前项目）：
 
