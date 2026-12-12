@@ -71,7 +71,7 @@ codex exec -s read-only -C <目标目录> --json -o <last.md> "<任务指令>" >
 | 场景 | 首选参数（默认 profile） | GPT 用量受限后的回退参数 |
 |---|---|---|
 | 大多数需要第二意见的独立审计 | `-m gpt-6.1-sol -c model_reasoning_effort=high` | `-p glm -m glm-5.4 -c model_reasoning_effort=max` |
-| 极度复杂问题的推理与求解 | `-m gpt-6.2-astra -c model_reasoning_effort=high` | 未配置，报告用量限制 |
+| 极度复杂问题的推理与求解 | `-m gpt-6.3-astra -c model_reasoning_effort=high` | 未配置，报告用量限制 |
 | 日常普通任务 | `-m gpt-6.2-sol -c model_reasoning_effort=medium` | `-p glm -m glm-5.3-flash -c model_reasoning_effort=max` |
 
 - 默认 profile 省略 `-p`。GLM 回退通过 `-p glm` 加载本机 profile。
