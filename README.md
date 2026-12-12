@@ -1,4 +1,4 @@
-# Rulertu Flow 2.0
+# Rulertu Flow
 
 面向 ZCode 与 Codex 双宿主的个人插件市场（marketplace），包含七个互相独立的插件：从提交即验证的三子代理并发实施工作流，到 Agent 工程、知识产权申报、前端开发、通用子代理与日常工作技能。按需选装。
 
@@ -129,7 +129,7 @@ ZCode 下经 `ui.surfaces` 提供 GitHub Issues 常驻侧边面板。以下 Clau
 
 - `/deck flow` 面板：评审轮次与评分趋势、执行阶段进度、波次依赖 DAG（按批三态着色）、git 改动面板、子代理运行状态
 - 批次边界守卫：每批派单后经 `flow_batch` 声明允许改动的文件集合，越界 Edit/Write 按 `guardMode` 提醒或拦截
-- 执行期进度上报：`flow_report` 各阶段上报，输入框横条实时显示批次/T 级/验证进度，跨会话可恢复
+- 执行进度：收到 `flow_report` 后，输入框上方显示批次和阶段。验证进度和风险等级（`tLevel`）按上报内容显示，批次进度可跨会话恢复。
 - 评审进度：评审文件落盘即弹 toast，statusline 常驻当前评审摘要
 
 详见 [plugins/flow-deck/README.md](plugins/flow-deck/README.md)。

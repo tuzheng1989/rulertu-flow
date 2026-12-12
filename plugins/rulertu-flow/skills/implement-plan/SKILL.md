@@ -18,8 +18,9 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 ## 代理调用
 
 - 宿主有 `subagents:planner` / `subagents:executor` / `subagents:auditor` 时按名派发，封装自带角色契约；同时派发的 executor 上限 3 个。
-- 缺这些封装时（subagents 插件未装）：创建通用子代理，先读取对应契约全文注入 prompt。契约与技能同源发布——从本技能文件路径上溯两级即 rulertu-flow 插件根，其兄弟目录 `../subagents/` 下有且只有一个版本目录（该插件每机只装一个版本；出现多个时取版本号字典序最大的），其内 `references/roles/<角色>.md` 即契约，用 Bash 确认目录后读取全文注入。
-- 部分封装缺失时混合处理：存在的封装按名直调，缺失的按上一条注入契约。
+- 对每个缺少封装的角色，先运行 `python "<脚本绝对路径>" <角色>`（POSIX 可用 `python3`）。将[契约读取脚本](../../scripts/read_role.py)相对本 SKILL.md 所在目录解析成绝对路径，角色取 `planner`、`executor` 或 `auditor`。仅在退出码为 0 且拿到完整正文后，将 stdout 全文与本次委派一起注入通用子代理。其余可用封装仍按名直调。
+- 脚本在源码中读取 `plugins/subagents/references/roles/<角色>.md`，在安装缓存中读取 `<marketplace>/subagents/<版本>/references/roles/<角色>.md`。缓存中若宿主已指明生效的 subagents 版本，传 `--version X.Y.Z`，否则按数字选最高的三段版本。两个插件独立升版，不套用 rulertu-flow 的版本号。
+- 本地没有 subagents 契约、选定版本缺文件、内容为空或读取失败时，停止该角色派发，报告角色及错误路径，提示检查同一市场的 subagents 安装。不得改用旧版本、其他项目的副本或空提示词。
 - 三个封装都不钉模型，继承会话模型与推理档；契约不可用时阻断并报告，不降级为无契约派发。
 
 ## 检查预算

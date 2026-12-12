@@ -153,6 +153,8 @@ def validate() -> list[str]:
     for subagent in ("subagents:planner", "subagents:executor", "subagents:auditor"):
         require(subagent in implement, f"implement-plan must cite {subagent}", errors)
     require("codex_exec.py" in implement, "implement-plan must route Codex via codex_exec.py", errors)
+    require("../../scripts/read_role.py" in implement and (PLUGIN / "scripts/read_role.py").is_file(),
+            "implement-plan role contract reader missing or not linked", errors)
     require("rulertu-flow:executor" not in implement, "implement-plan must not route to rulertu-flow executors", errors)
     for stale in (ROOT / "skills", ROOT / "agents", ROOT / ".codex-plugin"):
         require(not stale.exists(), f"stale root layout remains: {stale.name}", errors)
