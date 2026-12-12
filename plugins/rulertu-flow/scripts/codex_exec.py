@@ -5,14 +5,19 @@ Usage: codex_exec.py <output> <prompt> [session-id]
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Sequence
 
 EXIT_INPUT, EXIT_PROCESS, EXIT_PROTOCOL = 2, 3, 4
+ACTIVE = "RULERTU_CODEX_ACTIVE"
 
 
 class CodexExecError(Exception):
@@ -78,8 +83,10 @@ def extract_thread_id(events: str) -> str | None:
             event = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if event.get("type") == "thread.started" and isinstance(event.get("thread_id"), str):
-            return event["thread_id"]
+        if isinstance(event, dict) and event.get("type") == "thread.started":
+            value = event.get("thread_id")
+            if isinstance(value, str) and value.strip():
+                return value.strip()
     return None
 
 
@@ -89,8 +96,8 @@ def artifact_paths(output: Path) -> tuple[Path, Path, Path]:
 
 
 def write_log(log: Path, returncode: int, events: Path, stderr: Path) -> tuple[str, str]:
-    events_text = events.read_text(encoding="utf-8")
-    stderr_text = stderr.read_text(encoding="utf-8")
+    events_text = events.read_text(encoding="utf-8", errors="replace")
+    stderr_text = stderr.read_text(encoding="utf-8", errors="replace")
     log.write_text(
         f"exit_code={returncode}\nevents={events.name}\nstderr={stderr.name}\n"
         f"\n[events]\n{events_text}\n[stderr]\n{stderr_text}",
@@ -99,11 +106,43 @@ def write_log(log: Path, returncode: int, events: Path, stderr: Path) -> tuple[s
     return events_text, stderr_text
 
 
-class ExecResult:
-    def __init__(self, returncode: int, events_text: str, log_path: Path) -> None:
-        self.returncode = returncode
-        self.events_text = events_text
-        self.log_path = log_path
+def seconds(name: str, default: float) -> float:
+    try:
+        value = float(os.environ.get(name, default))
+    except ValueError:
+        value = 0
+    if not math.isfinite(value) or not 0 < value <= 86400:
+        raise CodexExecError(f"{name} must be in (0, 86400] seconds")
+    return value
+
+
+def wait_for_cli(proc: subprocess.Popen, timeout: float, heartbeat: float) -> int:
+    start = time.monotonic()
+    try:
+        while True:
+            remaining = timeout - (time.monotonic() - start)
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired("codex", timeout)
+            try:
+                return proc.wait(timeout=min(remaining, heartbeat))
+            except subprocess.TimeoutExpired:
+                elapsed = time.monotonic() - start
+                if elapsed < timeout:
+                    print(f"Waiting for Codex ({elapsed:.1f}s elapsed)", file=sys.stderr, flush=True)
+    finally:
+        # The npm launcher can own a second process. Only target this invocation.
+        if proc.poll() is None:
+            try:
+                if os.name == "nt":
+                    subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                                   capture_output=True, timeout=5, check=False)
+                else:
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait()
 
 
 def run_codex(
@@ -113,29 +152,42 @@ def run_codex(
     session_id: str | None,
     prompt: str,
     *,
-    timeout: float | None = None,
-) -> ExecResult:
-    """Run codex once; events/stderr/log land next to output. Process failures map to returncode -1."""
+    timeout: float,
+    heartbeat: float,
+) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     events_path, stderr_path, log_path = artifact_paths(output)
-    try:
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".codex-") as directory:
+        candidate = Path(directory) / "answer.md"
         with events_path.open("w", encoding="utf-8", newline="\n") as events, stderr_path.open(
             "w", encoding="utf-8", newline="\n"
         ) as errors:
-            completed = subprocess.run(
-                build_command(prefix, repo, output, session_id, prompt),
-                cwd=repo,
-                stdin=subprocess.DEVNULL,
-                stdout=events,
-                stderr=errors,
-                timeout=timeout,
-                check=False,
-            )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        log_path.write_text(f"process failure: {exc}\n", encoding="utf-8")
-        return ExecResult(-1, "", log_path)
-    events_text, _ = write_log(log_path, completed.returncode, events_path, stderr_path)
-    return ExecResult(completed.returncode, events_text, log_path)
+            try:
+                with subprocess.Popen(
+                    build_command(prefix, repo, candidate, session_id, prompt),
+                    cwd=repo, stdin=subprocess.DEVNULL, stdout=events, stderr=errors,
+                    env={**os.environ, ACTIVE: "1"}, start_new_session=os.name != "nt",
+                ) as proc:
+                    code = wait_for_cli(proc, timeout, heartbeat)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                print(f"process failure: {exc}", file=errors)
+                code = -1
+        events_text, _ = write_log(log_path, code, events_path, stderr_path)
+        if code:
+            return EXIT_PROCESS
+        thread_id = extract_thread_id(events_text) or session_id
+        answer = ""
+        if not candidate.is_symlink() and candidate.is_file():
+            try:
+                answer = candidate.read_text(encoding="utf-8-sig").strip()
+            except UnicodeDecodeError:
+                pass
+        if not thread_id or not answer:
+            print("protocol error: missing session or invalid final answer", file=sys.stderr)
+            return EXIT_PROTOCOL
+        candidate.replace(output)
+    print(f"SESSION_ID={thread_id}")
+    return 0
 
 
 def parse_inputs(argv: list[str]) -> tuple[Path, str, str | None]:
@@ -144,25 +196,32 @@ def parse_inputs(argv: list[str]) -> tuple[Path, str, str | None]:
     output = Path(argv[1]).expanduser().resolve()
     if not argv[2].strip():
         raise CodexExecError("prompt must not be empty")
-    return output, argv[2], argv[3] if len(argv) == 4 else None
+    if not argv[1].strip() or output.is_dir() or output in artifact_paths(output):
+        raise CodexExecError("output must name a file distinct from its logs")
+    session = argv[3].strip() if len(argv) == 4 else None
+    if session == "":
+        raise CodexExecError("session must not be blank")
+    return output, argv[2], session
 
 
 def main(argv: Sequence[str], *, timeout: float | None = None) -> int:
     try:
+        if os.environ.get(ACTIVE):
+            raise CodexExecError("recursive Codex dispatch refused")
+        if timeout is None:
+            timeout = seconds("RULERTU_CODEX_TIMEOUT", 3600)
+        heartbeat = seconds("RULERTU_CODEX_HEARTBEAT", 60)
         output, prompt, session = parse_inputs(list(argv))
         repo = repository_for()
         prefix = resolve_cli("codex")
     except (OSError, subprocess.SubprocessError, CodexExecError) as exc:
         print(f"input error: {exc}", file=sys.stderr)
         return EXIT_INPUT
-    result = run_codex(prefix, repo, output, session, prompt, timeout=timeout)
-    if result.returncode != 0:
+    try:
+        return run_codex(prefix, repo, output, session, prompt, timeout=timeout, heartbeat=heartbeat)
+    except OSError as exc:
+        print(f"artifact error: {exc}", file=sys.stderr)
         return EXIT_PROCESS
-    thread_id = extract_thread_id(result.events_text) or session
-    if not thread_id:
-        return EXIT_PROTOCOL
-    print(f"SESSION_ID={thread_id}")
-    return 0
 
 
 if __name__ == "__main__":

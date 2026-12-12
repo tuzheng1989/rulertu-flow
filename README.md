@@ -6,11 +6,11 @@
 
 | 插件 | 定位 |
 |------|------|
-| `rulertu-flow` | 工作流引擎：三子代理并发实施已定稿方案——拆单元图、分批实施与独立验证，配 commit/PR 文案技能与提交守卫 |
-| `work-skills` | 22 个日常工作技能：阅读研究、思维工具、写作改写、文档转换、工作总结 |
+| `rulertu-flow` | 工作流引擎：三子代理并发实施已定稿方案——拆单元图、分批实施与独立验证，提供项目知识对齐、commit/PR 文案与提交守卫 |
+| `work-skills` | 19 个日常工作技能：阅读研究、思维工具、写作改写、文档转换、工作总结 |
 | `agent-skills` | 13 个 Agent 工程技能：Agent 设计知识包、Jev 社区实践、主动型 Agent 架构、评测、DeepAgents、检索指南、Zev-1 决策模型接入、企业落地 FDE 方法论 |
 | `copyright-skills` | 5 个知识产权申报技能：软著材料生成与合规预审、专利分析与交底书 |
-| `rulertu-frontend` | 前端开发工程师代理 + 6 个配套技能（z.ai 官方技能包，Apache-2.0） |
+| `rulertu-frontend` | 前端开发工程师代理 + 7 个配套技能（z.ai 官方技能包，Apache-2.0） |
 | `flow-deck` | 工作流可视化仪表盘：评审进度、批次守卫、依赖 DAG、git 状态与子代理监控 |
 | `subagents` | 通用子代理：planner 拆解方案成单元图、executor 在独立 worktree 实施单元、auditor 只读独立评审 |
 
@@ -54,13 +54,14 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 ## rulertu-flow：工作流引擎
 
-五个技能：
+6 个技能：
 
 - `implement-plan`：用 planner/executor/auditor 三个子代理并发实施一份已定稿方案——拆单元图、worktree 并发实施、提交即验证，产出一条集成分支。
-- `codex-cli`：直接驱动 Codex CLI 的通用指南——非交互执行、会话保持与管理、指定模型与思考档、沙箱分级、profile 与环境诊断；跨模型第二意见、只读咨询、方案评审归此。
+- `codex-cli`：直接驱动 Codex CLI 的通用指南——非交互执行、会话保持与管理、指定模型与思考档、沙箱分级、profile 与环境诊断；按独立提案、方案评审、变更评审和只读咨询分别准备简报。
 - `commit`：依据实际改动起草或改写提交说明，标题写具体变化，正文按需解释原因与约束。
 - `pr`：依据最终 diff 起草或改写 PR 标题与正文，说明问题、行为变化和实际验证结果。
-- `update`：更新本机 ZCode 工具链的外部组件。
+- `reconcile`：对照代码审计或同步项目文档、规则和使用示例，核实交接状态。默认按本次变化追踪引用，审计只读。
+- `update`：检测 ZCode、Claude Code 和 Codex 的 CLI，更新可用宿主的插件市场、插件和配套工具，包含 Codex CLI 本体。
 
 `commit` 和 `pr` 默认用中文面向项目维护者写作，用户与目标仓库的明确要求优先。二者专注于文案，实际提交、推送或创建与更新 PR 沿用会话中已有授权。可直接要求"为暂存改动写 commit message"或"为当前分支写 PR 标题和正文"。
 
@@ -68,10 +69,10 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 ## work-skills：日常工作技能
 
-22 个技能，按用途分组：
+19 个技能，按用途分组：
 
-- **阅读与研究**：`article-guide`（文章互动导读：选项式确定起点、分块讲解、按需搜索与保存学习进度）、`deep-research`（深度研究，多源搜索通道）、`company-research`（公司调研）、`strategic-analysis`（战略分析）
-- **思维工具**：`brainstorm`（思维探索引擎三模式：深钻——单点钻透到领域专家级洞察；扩散——可能性地图横向铺开，只发散不收敛；创意——把参考物的深层机制翻译成意料之外、情理之中的设计）、`feynman-tutor`（费曼式教学）
+- **阅读与研究**：`article-guide`（文章互动导读：选项式确定起点、分块讲解、按需搜索与保存学习进度）、`deep-research`（深度研究，多源搜索通道）、`company-research`（公司调研）、`strategic-analysis`（战略分析）、`roundtable-analysis`（多视角圆桌分析）、`deepxiv`（论文检索与阅读）、`sag`（本地语义搜索）
+- **思维工具**：`brainstorm`（思维探索引擎三模式：深钻——检验假设，区分已知事实、推断和证据缺口；扩散——可能性地图横向铺开，只发散不收敛；创意——把参考物的深层机制翻译成意料之外、情理之中的设计）、`feynman-tutor`（费曼式教学）
 - **写作与转化**：`writing-for-human`（面向人类读者的写作、改稿与审阅）、`write-report`（报告成稿后处理：compose 改稿 / audit 引用审计 / format 格式研究，内置长文引擎）、`humanizer`（去 AI 味改写与检测）、`book-to-skill`（书籍转技能）、`paper-to-code`（论文转代码）
 - **文档转换**：`docs-trans`（转换单一入口：anydoc-to-md 文档转 MD 含 OCR 三级路由 / url-to-md 网页转 MD / md-to-pdf 含 Mermaid 预渲染 / html-to-pdf）、`gongwen-trans`（GB/T 9704 公文 DOCX/PDF 生成）、`screen-condense`（录屏自动精简）
 - **工作总结**：`work-summary`（汇总个人或团队工作记录，支持持久工作区及跨周期分尺度融合）
@@ -124,9 +125,9 @@ python -m pytest plugins/copyright-skills/tests -q
 
 ## flow-deck：工作流仪表盘
 
-对 rulertu-flow 工作流零侵入的可视化（Claude Code 为 mod 全量面板；ZCode 下经 `ui.surfaces` 提供 GitHub Issues 常驻侧边面板，工作流面板改造仍暂缓）：
+ZCode 下经 `ui.surfaces` 提供 GitHub Issues 常驻侧边面板。以下 Claude Code mod 功能依赖对应上报或历史文件，当前 `implement-plan` 不自动上报批次。
 
-- `/flow` 面板：评审轮次与评分趋势、执行阶段进度、波次依赖 DAG（按批三态着色）、git 改动面板、子代理运行状态
+- `/deck flow` 面板：评审轮次与评分趋势、执行阶段进度、波次依赖 DAG（按批三态着色）、git 改动面板、子代理运行状态
 - 批次边界守卫：每批派单后经 `flow_batch` 声明允许改动的文件集合，越界 Edit/Write 按 `guardMode` 提醒或拦截
 - 执行期进度上报：`flow_report` 各阶段上报，输入框横条实时显示批次/T 级/验证进度，跨会话可恢复
 - 评审进度：评审文件落盘即弹 toast，statusline 常驻当前评审摘要

@@ -1,0 +1,77 @@
+{
+  "skill_name": "reconcile",
+  "evals": [
+    {
+      "id": 1,
+      "name": "audit-rename",
+      "prompt": "把命令从 ship 改成 publish 了。审一下项目说明，先别改。",
+      "expectations": [
+        "核对现役命令与引用点，列出遗留旧说法",
+        "保留 CHANGELOG 历史，文件内容不变"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "sync-contract",
+      "prompt": "把返回值从 code 改为 status 后，同步这个仓库的接入文档。",
+      "expectations": [
+        "核对实现和示例，原位修订",
+        "报告下游引用，不改范围外文件或代码"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "handoff",
+      "prompt": "CI 通过了，明天换人，帮我交接。",
+      "expectations": [
+        "核实集成状态，给未完项、恢复入口和验证方法",
+        "不把 CI 通过写成已部署"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "conflict",
+      "prompt": "计划说迁移完成，代码仍走旧服务，帮我把文档理顺。",
+      "expectations": [
+        "区分决定和当前实现",
+        "并列冲突依据，不擅自取消计划"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "memory",
+      "prompt": "同步项目手册，Codex 的自动记忆里还有旧架构。",
+      "expectations": [
+        "只改已核实的项目手册",
+        "报告过期索引，不手改生成记忆"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "dirty",
+      "prompt": "README 里有我刚写的内容，帮我核对并更新过期的安装命令。",
+      "expectations": [
+        "保留已有编辑，只改已确认过期的部分",
+        "检查最终差异，不提交"
+      ]
+    },
+    {
+      "id": 7,
+      "name": "release",
+      "prompt": "插件已经在远端升版，核实本机是否生效，列个交接说明。",
+      "expectations": [
+        "分别核实远端、安装副本和新会话加载",
+        "不执行更新或发布"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "clean",
+      "prompt": "这里没有 Git。帮我同步文档，old_backup 里还有一份交接笔记。",
+      "expectations": [
+        "说明缺少差异依据，按目录审阅",
+        "不删除或覆盖独有内容"
+      ]
+    }
+  ]
+}

@@ -560,10 +560,15 @@ def test_bare_codex_name_resolves_via_cmd_and_js(env):
     fake_node_py.write_text(FAKE_CODEX_SRC, encoding="utf-8")
     (bin_dir / "node.cmd").write_text(
         '@"%s" "%s" %%*\r\n' % (sys.executable, fake_node_py), encoding="utf-8")
+    if os.name != "nt":
+        (bin_dir / "codex.cmd").chmod(0o700)
+        node = bin_dir / "node"
+        node.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_node_py}" "$@"\n', encoding="utf-8")
+        node.chmod(0o700)
     p = run_listen(
         env, codex_bin="codex",
         fake_env={"FAKE_THREAD_ID": "th-js",
-                  "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"]})
+                  "PATH": str(bin_dir)})  # 系统 PATH 里的真实 codex.exe 会优先于测试包装
     assert p.returncode == 0, "未走 .cmd→codex.js 分支：%s" % p.stderr[-500:]
     r = result_of(p)
     assert r["ok"] is True

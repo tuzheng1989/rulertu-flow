@@ -1,6 +1,6 @@
 ---
 name: codex-cli
-description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（-c model_reasoning_effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或需要跨模型第二意见、只读咨询、方案评审等只读场景时使用。
+description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（-c model_reasoning_effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或需要跨模型第二意见、只读咨询、独立提案、方案评审、变更评审等只读场景时使用。
 ---
 
 # codex-cli — 直接驱动 Codex CLI
@@ -14,7 +14,20 @@ description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex ex
 | 跨模型第二意见、只读咨询、implement-plan 开工前评审与收尾终审、方案文档评审 | 本技能 |
 | 写任务、指定模型/思考档、会话管理、profile/登录诊断等直接驱动 | 本技能 |
 
-只读问询与直接驱动共用执行层 scripts/codex_exec.py：只读沙箱外调、协议化退出码、产物自动落盘。退出码语义：0 成功 / 2 输入错误 / 3 外部进程失败（可重试一次） / 4 协议输出或 session ID 缺失。
+## 只读咨询与评审
+
+按意图只读对应简报，用户直接指定任务、模型和参数时保留其要求。
+
+| 意图 | 简报 | 已有方案 |
+|---|---|---|
+| 另出一份方案 | [独立提案](references/independent-plan.md) | 不提供，开新会话 |
+| 挑方案漏洞、核对单元图 | [方案评审](references/plan-review.md) | 提供全文 |
+| 审代码改动、验收使用路径 | [变更评审](references/diff-review.md) | 只给相关目标和范围 |
+| 问一个具体问题 | [只读咨询](references/consultation.md) | 按需提供最小背景 |
+
+Git 项目内只读外调优先用 `python <插件根>/scripts/codex_exec.py <out.md> "<简报>" [session-id]`。在目标仓库运行，简报引用绝对路径，独立调用使用不同输出名。新会话固定只读，续接仅用于已确认同目录、同权限的只读会话。脚本支持环境变量 `CODEX_PROFILE`（兼容 `CODEX_REVIEW_PROFILE`）。写任务和脚本未提供的参数走下方原生 CLI，明确只读任务仍用只读沙箱。
+
+脚本只在本轮答案非空且会话 ID 有效时原子替换结果，退出 0 并在 stdout 打印 SESSION_ID。2 表示输入、环境或递归派发错误，3 表示进程、超时或落盘失败，4 表示结果或会话协议异常。非零退出时不能采用路径上的旧答案。临时进程故障查明后最多重试一次。子进程继承 `RULERTU_CODEX_ACTIVE` 时拒绝再次通过该脚本外调。超时和 stderr 心跳默认分别为 3600 秒和 60 秒，可用 `RULERTU_CODEX_TIMEOUT`、`RULERTU_CODEX_HEARTBEAT` 设置大于 0 且不超过 86400 的秒数。
 
 ## 授权与安全
 

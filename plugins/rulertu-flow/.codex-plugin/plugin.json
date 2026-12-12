@@ -1,6 +1,6 @@
 {
   "name": "rulertu-flow",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "分级规划、执行与验证工作流",
   "author": {
     "name": "rulertu",
@@ -12,7 +12,7 @@
   "interface": {
     "displayName": "Rulertu Flow",
     "shortDescription": "分级规划、执行与验证工作流",
-    "longDescription": "三子代理并发实施已定稿方案：拆单元图、分批实施与独立验证，产出一条集成分支。",
+    "longDescription": "三子代理并发实施已定稿方案：拆单元图、分批实施与独立验证，产出一条集成分支。支持只读评审与项目知识对齐。",
     "developerName": "rulertu",
     "category": "Developer Tools",
     "capabilities": [
@@ -23,7 +23,8 @@
     "defaultPrompt": [
       "为这个仓库实施一份已定稿的方案。",
       "按既定方案实施下一批次。",
-      "用 Codex 对一份方案或代码做只读评审。"
+      "用 Codex 对一份方案或代码做只读评审。",
+      "核对本次改动与项目文档是否一致，先别改。"
     ]
   }
 }

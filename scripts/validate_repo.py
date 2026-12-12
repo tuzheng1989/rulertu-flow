@@ -26,6 +26,53 @@ def run_hook(command: str, tool_command: str) -> subprocess.CompletedProcess:
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": tool_command}})
     return subprocess.run(command, shell=True, input=payload, text=True, errors="replace", capture_output=True, timeout=30)
 
+
+def check_knowledge(root: Path, plugins: set[str]) -> list[str]:
+    """Check public entry points, leaving archived plans and historical data alone."""
+    errors: list[str] = []
+    readme = root / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    documents = [readme]
+    for name in sorted(plugins):
+        plugin = root / "plugins" / name
+        if (plugin / "README.md").is_file():
+            documents.append(plugin / "README.md")
+        skills = sorted((plugin / "skills").glob("*/SKILL.md"))
+        documents.extend(skills)
+        if not skills:
+            continue
+        section = re.search(rf"^## {re.escape(name)}[：:].*?(?=^## |\Z)", text, re.M | re.S)
+        if not section:
+            errors.append(f"README section missing: {name}")
+            continue
+        body = section.group()
+        for skill in skills:
+            key = skill.parent.name
+            require(f"`{key}`" in body, f"README skill missing: {name}:{key}", errors)
+        overview = next((line for line in text.splitlines() if line.startswith(f"| `{name}` |")), "")
+        intro = body.partition("\n\n")[2].partition("\n\n")[0]
+        for line in (overview, intro):
+            match = re.search(r"(\d+)\s*个[^，。|：\n]{0,12}技能", line)
+            if match and int(match[1]) != len(skills):
+                errors.append(f"README count for {name}: {match[1]} vs {len(skills)}")
+        if name == "rulertu-flow":
+            listed = set(re.findall(r"^- `([\w-]+)`[：:]", body, re.M))
+            actual = {s.parent.name for s in skills}
+            require(listed == actual, f"README flow skill list differs: {sorted(listed ^ actual)}", errors)
+
+    retired = re.compile(r"(?<![.\w-])(plan-iterate|optimization-plan|codex-consult)(?![\w-])", re.ASCII)
+    for path in documents:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            where = f"{path.relative_to(root)}:{number}"
+            if retired.search(line) and not re.search(r"历史|已退役|已移除|旧版兼容", line):
+                errors.append(f"retired skill in active instructions: {where}")
+            if path == readme or root / "plugins" / "rulertu-flow" in path.parents:
+                for target in re.findall(r"\]\(([^)\s#]+)(?:#[^)]*)?\)", line):
+                    if ":" not in target and not (path.parent / target).exists():
+                        errors.append(f"broken documentation link: {where} -> {target}")
+    return errors
+
+
 def validate() -> list[str]:
     errors: list[str] = []
     codex_manifest = load(PLUGIN / ".codex-plugin" / "plugin.json")
@@ -59,13 +106,8 @@ def validate() -> list[str]:
                     commit = run_hook(command, 'git commit -m "x"')
                     require(commit.returncode == 0 and '"additionalContext"' in commit.stdout, "hook must remind on git commit", errors)
 
-    for skill in (PLUGIN / "skills").glob("*/SKILL.md"):
-        text = skill.read_text(encoding="utf-8")
-        front = re.match(r"^---\n(.*?)\n---\n", text, re.DOTALL)
-        require(bool(front), f"missing frontmatter: {skill}", errors)
-        if front:
-            require("name:" in front.group(1) and "description:" in front.group(1), f"incomplete frontmatter: {skill}", errors)
-
+    errors.extend(check_knowledge(ROOT, {entry["name"] for entry in codex_market["plugins"]}))
+    require((PLUGIN / "skills/reconcile/scripts/inventory.py").is_file(), "reconcile inventory missing", errors)
     plugin_dirs = sorted(d for d in (ROOT / "plugins").iterdir() if d.is_dir())
     require({d.name for d in plugin_dirs} == {e["name"] for e in claude_market["plugins"]}, "Claude marketplace entries and plugin dirs differ", errors)
     require({d.name for d in plugin_dirs} == {e["name"] for e in codex_market["plugins"]}, "Codex marketplace entries and plugin dirs differ", errors)
@@ -86,6 +128,9 @@ def validate() -> list[str]:
             require(bool(front), f"missing frontmatter: {skill}", errors)
             if front:
                 require("name:" in front.group(1) and "description:" in front.group(1), f"incomplete frontmatter: {skill}", errors)
+                if plugin_dir == PLUGIN:
+                    require(bool(re.search(rf"^name:\s*{re.escape(skill.parent.name)}\s*$", front[1], re.M)),
+                            f"skill directory and name differ: {skill}", errors)
 
     subagents = ROOT / "plugins" / "subagents"
     for role in ("planner", "executor", "auditor"):

@@ -1,0 +1,58 @@
+[
+  {
+    "query": "审计项目规则与代码是否一致",
+    "should_trigger": true
+  },
+  {
+    "query": "重命名后同步 README 和下游说明",
+    "should_trigger": true
+  },
+  {
+    "query": "用 reconcile 核实当前状态",
+    "should_trigger": true
+  },
+  {
+    "query": "这次发布前核实各文档里的命令",
+    "should_trigger": true
+  },
+  {
+    "query": "准备项目交接，确认实现进度与复验入口",
+    "should_trigger": true
+  },
+  {
+    "query": "新会话要接手，请对照实现找出过期的项目指令",
+    "should_trigger": true
+  },
+  {
+    "query": "润色 README 的英文",
+    "should_trigger": false
+  },
+  {
+    "query": "整理",
+    "should_trigger": false
+  },
+  {
+    "query": "删除旧工作树",
+    "should_trigger": false
+  },
+  {
+    "query": "更新本机插件",
+    "should_trigger": false
+  },
+  {
+    "query": "写一个 commit message",
+    "should_trigger": false
+  },
+  {
+    "query": "整理本周工作记录",
+    "should_trigger": false
+  },
+  {
+    "query": "实现这个计划",
+    "should_trigger": false
+  },
+  {
+    "query": "同步我的 fork",
+    "should_trigger": false
+  }
+]

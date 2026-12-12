@@ -116,7 +116,7 @@ def log_usage(workdir: str, task_id: str, **fields) -> None:
 # ---------------------------------------------------------------- 输入与进程准备
 
 def _resolve_bare_command(name: str):
-    """裸命令名（无路径分隔符）的解析策略，对齐 plan-iterate resolve_cli：
+    """裸命令名（无路径分隔符）的解析策略：
     依次找 <name>.exe / <name>.com（原生可执行优先，避免落到 npm .cmd 包装层）；
     都没有则找 <name>.cmd，并检查其同目录的 node_modules/@openai/codex/bin/codex.js，
     存在则以 [node, codex.js] 前缀启动；再不行退回 which(<name>)；全空 → None。"""

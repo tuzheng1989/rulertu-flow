@@ -22,6 +22,7 @@ jobs:
           node-version: "22"
       - run: npm install --global @openai/codex@0.150.1
       - run: python scripts/validate_repo.py
+      - run: python -m unittest discover -s tests -p test_knowledge_gate.py -v
       - run: python -m unittest discover -s plugins/rulertu-flow/tests -v
       - name: Codex marketplace install smoke test (Unix)
         if: runner.os != 'Windows'

@@ -3,9 +3,9 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
+import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 PLUGIN_SCRIPTS = Path(__file__).parents[1] / "scripts"
@@ -13,14 +13,10 @@ sys.path.insert(0, str(PLUGIN_SCRIPTS))
 
 import codex_exec  # noqa: E402
 
-RUNTIME = Path(__file__).parent / "runtime"
 
-
-class Cleanup:
-    def cleanup(self):
-        for path in RUNTIME.iterdir():
-            if path.name != ".gitkeep" and path.is_file():
-                path.unlink()
+def environment(**values):
+    # Replacing the mapping preserves Windows' empty Git config variables.
+    return mock.patch.object(codex_exec.os, "environ", {**codex_exec.os.environ, **values})
 
 
 class CommandTests(unittest.TestCase):
@@ -35,13 +31,13 @@ class CommandTests(unittest.TestCase):
         )
 
     def test_profile_prefers_new_name_and_falls_back(self):
-        with mock.patch.dict(codex_exec.os.environ, {"CODEX_PROFILE": "glm", "CODEX_REVIEW_PROFILE": "old"}):
+        with environment(CODEX_PROFILE="glm", CODEX_REVIEW_PROFILE="old"):
             command = codex_exec.build_command(["codex"], Path("r"), Path("o.md"), None, "p")
         self.assertEqual(command[command.index("-p") + 1], "glm")
-        with mock.patch.dict(codex_exec.os.environ, {"CODEX_PROFILE": "", "CODEX_REVIEW_PROFILE": "old"}):
+        with environment(CODEX_PROFILE="", CODEX_REVIEW_PROFILE="old"):
             command = codex_exec.build_command(["codex"], Path("r"), Path("o.md"), None, "p")
         self.assertEqual(command[command.index("-p") + 1], "old")
-        with mock.patch.dict(codex_exec.os.environ, {"CODEX_PROFILE": "", "CODEX_REVIEW_PROFILE": ""}):
+        with environment(CODEX_PROFILE="", CODEX_REVIEW_PROFILE=""):
             command = codex_exec.build_command(["codex"], Path("r"), Path("o.md"), None, "p")
         self.assertNotIn("-p", command)
 
@@ -70,33 +66,39 @@ class CommandTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def setUp(self):
-        Cleanup().cleanup()
-
-    def tearDown(self):
-        Cleanup().cleanup()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
 
     def invoke(self, mode: str, session: str | None = None):
-        output = RUNTIME / "consult-R1.md"
+        output = self.root / "consult-R1.md"
 
-        def fake_run(command, **kwargs):
+        def fake_process(command, **kwargs):
             target = Path(command[command.index("-o") + 1])
             if mode == "timeout":
                 raise codex_exec.subprocess.TimeoutExpired(command, 1)
+            proc = mock.MagicMock()
+            proc.__enter__.return_value = proc
+            proc.wait.return_value = proc.poll.return_value = 0
             if mode == "failure":
-                return SimpleNamespace(returncode=7)
-            target.write_text("final answer", encoding="utf-8")
+                proc.wait.return_value = 7
+                return proc
+            if mode == "invalid-encoding":
+                target.write_bytes(b"\xff")
+            elif mode != "missing-answer":
+                target.write_text(" \n" if mode == "blank" else "final answer", encoding="utf-8")
             if mode != "missing-session":
                 kwargs["stdout"].write('{"type":"thread.started","thread_id":"generic-id"}\n')
                 kwargs["stdout"].flush()
-            return SimpleNamespace(returncode=0)
+            return proc
 
         args = ["codex_exec.py", str(output), "summarize the repository"] + ([session] if session else [])
-        with mock.patch.object(codex_exec, "repository_for", return_value=RUNTIME), mock.patch.object(
+        with mock.patch.object(codex_exec, "repository_for", return_value=self.root), mock.patch.object(
             codex_exec, "resolve_cli", return_value=["codex"]
-        ), mock.patch.object(codex_exec.subprocess, "run", side_effect=fake_run) as runner, contextlib.redirect_stdout(
+        ), mock.patch.object(codex_exec.subprocess, "Popen", side_effect=fake_process) as runner, contextlib.redirect_stdout(
             io.StringIO()
         ) as stdout:
-            result = codex_exec.main(args, timeout=0.01)
+            result = codex_exec.main(args)
         return output, result, runner, stdout.getvalue()
 
     def test_success_prints_session_and_writes_artifacts(self):
@@ -114,6 +116,49 @@ class CliTests(unittest.TestCase):
         self.assertEqual(result, 0)
         command = runner.call_args[0][0]
         self.assertEqual(command[command.index("resume") + 1], "prior-id")
+        self.assertEqual(self.invoke("missing-session", session="prior-id")[3], "SESSION_ID=prior-id\n")
+
+    def test_recursion_and_invalid_timing_are_blocked_before_launch(self):
+        for key, value in ((codex_exec.ACTIVE, "1"), ("RULERTU_CODEX_TIMEOUT", "nan"),
+                           ("RULERTU_CODEX_HEARTBEAT", "0"), ("RULERTU_CODEX_TIMEOUT", "bad")):
+            with self.subTest(key=key), environment(**{key: value}):
+                _, code, runner, _ = self.invoke("success")
+                self.assertEqual(code, 2)
+                runner.assert_not_called()
+
+    def test_real_child_inherits_marker_and_times_out_with_heartbeat(self):
+        script = self.root / "fake.py"
+        script.write_text("import os, time\nprint(os.environ['RULERTU_CODEX_ACTIVE'], flush=True)\n"
+                          "time.sleep(30)\n", encoding="utf-8")
+        out = self.root / "answer.md"
+        with environment(RULERTU_CODEX_HEARTBEAT="0.1", RULERTU_CODEX_TIMEOUT="1"), \
+             mock.patch.object(codex_exec, "repository_for", return_value=self.root), \
+             mock.patch.object(codex_exec, "resolve_cli", return_value=[sys.executable, str(script)]), \
+             contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(codex_exec.main(["cli", str(out), "demo"]), 3)
+        self.assertIn("Waiting for Codex", err.getvalue())
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(out.with_suffix(".events.jsonl").read_text().strip(), "1")
+        self.assertIn("timed out", out.with_suffix(".log").read_text())
+        self.assertFalse(out.exists())
+        self.assertFalse(list(self.root.glob(".codex-*")))
+
+    def test_missing_blank_and_stale_answers_are_protocol_failures(self):
+        for mode in ("missing-answer", "blank"):
+            with self.subTest(mode=mode):
+                output, code, _, stdout = self.invoke(mode)
+                self.assertEqual(code, 4)
+                self.assertFalse(output.exists())
+                self.assertNotIn("SESSION_ID=", stdout)
+        output.write_text("previous answer", encoding="utf-8")
+        for mode in ("missing-answer", "blank", "missing-session", "invalid-encoding"):
+            with self.subTest(stale=mode):
+                _, code, _, stdout = self.invoke(mode)
+                self.assertEqual(code, 4)
+                self.assertEqual(output.read_text(encoding="utf-8"), "previous answer")
+                self.assertNotIn("SESSION_ID=", stdout)
+        self.assertEqual(self.invoke("success")[1], 0)
+        self.assertEqual(output.read_text(encoding="utf-8"), "final answer")
 
     def test_failure_timeout_and_protocol_exit_codes(self):
         for mode, expected in (("failure", 3), ("timeout", 3), ("missing-session", 4)):
@@ -123,7 +168,7 @@ class CliTests(unittest.TestCase):
 
     def test_input_exit_code(self):
         self.assertEqual(codex_exec.main(["codex_exec.py"]), 2)
-        self.assertEqual(codex_exec.main(["codex_exec.py", str(RUNTIME / "o.md"), "   "]), 2)
+        self.assertEqual(codex_exec.main(["codex_exec.py", str(self.root / "o.md"), "   "]), 2)
 
 
 if __name__ == "__main__":
