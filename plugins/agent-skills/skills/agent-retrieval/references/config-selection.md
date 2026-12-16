@@ -30,6 +30,8 @@ docgen 后 SkillRet 的向量路完全冗余（纯 BM25 全面反超 plain fusio
 
 两基准均证伪（不要伸手）：字段级多路 RRF（无权重合并让窄字段噪声登顶）；Jev 触发迭代检索（Jev 置信度不携带"gold 不在窗口内"信号——双基准 τ∈{0.3,0.5,0.7} 触发率全 0）。
 
+域外边界与复证：查询侧拆分（上游 `experiments/benchmarks/query_rewrite.py`——带步骤标记的多步请求拆步各自检索）只有 SkillRet 同类英文技能域的证据，触发器是英文步骤标记正则，中文查询零触发（zh-plot 0/100）——非英文域别伸手；BM25F 字段加权（字段权重进 tf、不进融合）在中文域与现状持平（探索性离线复跑读数 70→71，未预注册），与 #17「推荐语料上持平、收益被 docgen 替代而非叠加」同向。
+
 ## 决策表
 
 | 你的处境 | 推荐栈 | 实测（SkillRet / ToolRet recall@5） |
@@ -42,6 +44,8 @@ docgen 后 SkillRet 的向量路完全冗余（纯 BM25 全面反超 plain fusio
 
 † ToolRet 实测；两基准是取值区间的两端，你的域落在中间。
 
+窗口 N 不是普适常数：表中 @20 / @50 是公开双基准的读数，换域必须配对选型——中文 GIS 工具域（zh-plot-v1）的选型批里 @50 就被 @30 占优，见下文「Jev 精排」的窗口条。
+
 ## 组件使用要点
 
 ### doc2query（docgen）——描述短或术语重时优先
@@ -49,6 +53,8 @@ docgen 后 SkillRet 的向量路完全冗余（纯 BM25 全面反超 plain fusio
 - 0.2.0 起库内有一等客户端（`[docgen]` extra）：`DocGenClient`（`complete` 通用基元 + `generate` doc2query 封装）、`build_docgen` 工厂（缺 base_url/api_key 返 `None` = 未启用，语义对齐 `build_embedder`）、`docgen_corpus_text`（包装基础投影，扩展只骑在检索面上——正是 doc2query-- 分离的钩子）、`parse_generated_queries`。
 - 接线口径：`DocGenConfig.identity()`（model/api 风格/每资源问题数）**未接入**语料 `corpus_hash`——内容寻址只哈希语料文本，生成后的语料文本实际变化时才产生新哈希、自动重嵌；配置变化不一定改变输出。
 - 关掉/跳过的时机：文档本就词汇丰富（ToolRet 型）且只关心深位召回。
+- 中文口语域复现定律二：查询口语、声明术语的词面鸿沟上，docgen 对纯 BM25 的增益（R@5 0.690→0.910）大于向量路（0.690→0.810）——词汇贫乏域 docgen 仍是最便宜的大头（上游指南读数；BM25+docgen 臂为离线探索，未入预注册批）。
+- 「只骑在检索面上」有成本实测：Jev 窗口投影只送 name+description（见 [[judges.md]]），docgen 文本不进判定面——中文 GIS 域叠中文 docgen 后 R@5 +2.0pp（区间 [0.0, 5.0]，零退化），判定 input token 反降 3.0%，判定用量不随语料扩展上涨。
 - 模型坑：推理型模型（GLM-4.5/5.3）的 thinking token 计入 max_tokens，预算 500 会把正文**静默挤空**（finish_reason=length）——关 thinking 或预算 ≥2000（库内客户端已固化：chat 分支显式 `"thinking": {"type": "disabled"}` + max_tokens 2000，responses 分支 `reasoning: {"effort": "minimal"}`）。
 - 生成结果与资源绑定持久化；语料变更的重嵌由内容寻址快照自动处理。
 
@@ -59,7 +65,8 @@ docgen 后 SkillRet 的向量路完全冗余（纯 BM25 全面反超 plain fusio
 
 ### Jev 精排——检索弱处用，检索强处跳过
 - 判定措辞用"能力匹配"（"能否执行任务的具体步骤"），不是关键词相关性——能力维度是词面与向量分数都不具备的。
-- 窗口 20 是操作点：50 窗口 +1pp recall 但 2 倍 token 且 −0.02 MRR（区分度稀释）。
+- 窗口操作点按域配对选型确定，不是普适常数。公开双基准取 20（50 窗口 +1pp recall 但 2 倍 token 且 −0.02 MRR，区分度稀释）；中文 GIS 域（zh-plot-v1，82 工具 / 100 查询的预注册选型批）选出 @30——对 @50 R@5 持平略高（89.5% 对 88.5%，配对 +1.0pp、区间 [0, 3]，唯一 1 胜来自 @50 回退计 0 分）、input token 省 12.3%、回退 1% 对 3%（两条 @50 `JudgeResponseError` 跨批次同臂复现；@20/@30/@50 回退 0/1/3 次）。**回退率随窗口上升是大窗口的隐性成本**——选窗口时把它和召回、token 一起配对看。限度：该批用量线（≤ @50 的 85%）未达（87.7%），查询为已见集，采纳属人工决定而非协议通过。
+- 扩窗救不回窗口外的 gold：召回不足且 gold 的 `matched_terms` 为空 = **词面鸿沟**（查询口语 vs 声明术语，n-gram 零重叠，gold 在第一阶段就没有分）——改第一阶段（先 docgen、再叠向量路），别加窗口。中文 GIS 域 11 条词面鸿沟查询：BM25 全列表零分 → fusion+Jev@30 后 7 全中 + 1 部分，余 3 条仍在 @30 窗口外（重排无法恢复）→ 叠中文 docgen 后再收回 2 条，余 1 条未中 + 1 条部分命中，均属声明面手工补词范畴。
 - 已知边界：Jev 置信度 ≠ "gold 在窗口内"（任何部分相关候选都会拉高分数）——别拿它当召回失败的触发器。
 - 每候选 description 截断 ~2000 字符——长尾文档会撑爆 System One 输入预算（HTTP 400）。
 
@@ -84,6 +91,8 @@ docgen 后 SkillRet 的向量路完全冗余（纯 BM25 全面反超 plain fusio
 5. 永远同抽样、同嵌入器身份内比较；内核确定性保证每个数字精确可复现。
 
 配对统计 0.2.0 起有库内出口 `agent_retrieval.stats`（纯标准库，core 不需 extra）：runner 报告 JSON（`{"cases": [{"case_id", "<臂名>": {指标: float}}]}` 形状）直接喂 `paired_report(path_a, arm_a, path_b, arm_b, metrics)`，得逐指标配对差 CI95 与 improved/tied/worsened 计数。参数冻结在仓规约：10,000 次重采样、种子 20261022、CI95（`paired_bootstrap` 可单独用）。CLI 侧 `python -m experiments.benchmarks.ablation_stats pair/power` 仍在 experiments，不上库。
+
+窗口选型在五步里没有独立步骤：Jev 开启后要定窗口时，可参照仓库 `experiments/benchmarks/plot_jev.py`（zh-plot 域专用的多窗口配对运行器，可作范式移植）——`--windows 20,30,50` 一批跑完多窗口，`--first-stage fusion` 须配 `--embedder-identity`，`--docgen-file` 追加 doc2query 语料；已有 evidence 时离线复算无需凭据，加 `--live` 才重调模型，`--summary` 输出配对区间。
 
 ## 值得记总裁的坑
 

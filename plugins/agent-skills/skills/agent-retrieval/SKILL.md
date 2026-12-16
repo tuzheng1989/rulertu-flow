@@ -50,7 +50,8 @@ description: agent-retrieval 检索库使用指南，支持接入实施（纯 BM
 2. **分数/阈值类**（bm25_relevance 标定、真命中与噪声的实测刻度）→ [[references/bm25-internals.md]]
 3. **向量路缺席类**（cosine 为 None）→ [[references/embedders.md]]（未注入/构建返回 None）→ [[references/run-cache.md]]（降级已冻结）
 4. **重复嵌入类** → 发布侧 [[references/redis-snapshots.md]] / 查询侧 [[references/run-cache.md]]
-5. 给出结论与修正代码
+5. **召回不足且 gold 的 `matched_terms` 为空类**（词面鸿沟：查询口语 vs 声明术语，n-gram 零重叠，gold 在第一阶段就拿不到分）→ [[references/config-selection.md]]「Jev 精排」节：扩窗救不回窗口外的 gold，改第一阶段——先 docgen（定律二），再叠向量路（定律三）
+6. 给出结论与修正代码
 
 ### 场景 C：配置选型与召回优化
 
