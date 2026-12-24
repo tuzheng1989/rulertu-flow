@@ -34,14 +34,16 @@ VALID_UNIT_MAP = """\
 - 风险档:高危(跨模块契约)
 """
 
-# 与 U4 回报格式一致:七个分节齐全、值在分节正文、派发配置行;zcode auditor 绑定模型为 glm-5.4
+# 与 brief-reports U1 回报格式一致:七个分节齐全、判分命令带序号、值在分节正文、
+# 派发配置行;zcode auditor 绑定模型为 glm-5.4
 PASSED_AUDITOR_REPORT = """\
 ## 评审对象
 src/a.py 的单元差异
 ## 对比基点
 integration/cross-host-agents
 ## 判分复跑
-python -m unittest tests.test_a → 退出码 0
+C1: python -m unittest tests.test_a
+退出码 0
 ## 必修
 ## 建议
 ## 未核实范围
