@@ -144,19 +144,35 @@ def _binding_for_task(task: dict, bindings: dict | None) -> dict:
         bindings or contracts.load_bindings(BINDINGS), task["host"], "executor")
 
 
+def _brief(*, run_id: str, attempt: Path, process: str, boundary, commit,
+           changed: list[str], blockers: list[str]) -> dict:
+    """主会话回执(brief-reports U2):process/boundary/tests 三层判定分开。
+
+    只带文件数不回传清单;blockers 与错误不截断;测试结论恒标未核实——
+    判分命令未由插件复跑,不能从 ok 推出测试通过。完整产物留在尝试目录。
+    """
+    return {"run_id": run_id, "attempt": int(attempt.name), "attempt_dir": str(attempt),
+            "process": process, "boundary": boundary, "tests": "unverified",
+            "commit": commit, "file_count": len(changed), "blockers": blockers,
+            "unverified": ["判分命令未由插件复跑,测试结论不能从 ok 推出"]}
+
+
 def _finish(*, run_dir: Path, attempt: Path, task: dict, code: int,
             session: str | None, argv: list[str]) -> dict:
     """Close the attempt: process failure and boundary violations stay failed/invalid."""
     argv_text = " ".join(str(part) for part in argv)
     run_id = Path(run_dir).name
     if code != 0:
-        # 进程失败即终局:不重试、不重跑
+        # 进程失败即终局:不重试、不重跑;边界核验不再进行
         errors = [f"process exit {code}"]
         state.finish_attempt(run_dir, state="failed", process_exit=code, deliverable="invalid",
                              result_data={"session_id": session, "errors": errors,
                                           "commands": argv_text})
         return {"ok": False, "run_id": run_id, "session_id": session,
-                "errors": errors, "attempt_dir": str(attempt)}
+                "errors": errors, "attempt_dir": str(attempt),
+                "brief": _brief(run_id=run_id, attempt=attempt, process=f"exit {code}",
+                                boundary="not-checked", commit=None, changed=[],
+                                blockers=list(errors))}
     verify = verify_commit(Path(task["worktree"]), task["branch"], task["base_commit"],
                            task["allow_files"])
     if not verify["ok"]:
@@ -166,13 +182,20 @@ def _finish(*, run_dir: Path, attempt: Path, task: dict, code: int,
                                           "errors": verify["errors"], "commands": argv_text})
         return {"ok": False, "run_id": run_id, "session_id": session,
                 "errors": verify["errors"], "commit": verify["commit"],
-                "changed_files": verify["changed_files"], "attempt_dir": str(attempt)}
+                "changed_files": verify["changed_files"], "attempt_dir": str(attempt),
+                "brief": _brief(run_id=run_id, attempt=attempt, process="ok",
+                                boundary=verify["errors"], commit=verify["commit"],
+                                changed=verify["changed_files"],
+                                blockers=list(verify["errors"]))}
     state.finish_attempt(run_dir, state="finished", process_exit=code, deliverable="valid",
                          result_data={"session_id": session, "commit": verify["commit"],
                                       "changed_files": verify["changed_files"],
                                       "commands": argv_text, "exit_code": code})
     return {"ok": True, "run_id": run_id, "session_id": session, "commit": verify["commit"],
-            "changed_files": verify["changed_files"], "attempt_dir": str(attempt)}
+            "changed_files": verify["changed_files"], "attempt_dir": str(attempt),
+            "brief": _brief(run_id=run_id, attempt=attempt, process="ok", boundary="ok",
+                            commit=verify["commit"], changed=verify["changed_files"],
+                            blockers=[])}
 
 
 def execute(task: dict, *, flow_root: Path, timeout: float | None = None,

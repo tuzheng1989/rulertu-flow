@@ -297,6 +297,38 @@ class RunPlannerTests(unittest.TestCase):
         self.assertFalse((self.flow_root / "unit-map.md").exists())
         self.assertFalse(list(self.repo.rglob("unit-map.md")))
 
+    def test_valid_candidate_persisted_to_attempt_dir(self):
+        """brief-reports U2:候选图仅在成功校验后原子写入尝试目录,精简字段给单元数与路径。"""
+        result = self.launch(self.stub_result(VALID_MAP), self.task())
+        self.assertTrue(result["ok"], result["errors"])
+        attempt = self.flow_root / "runs" / result["run_id"] / "attempts" / "1"
+        candidate = attempt / "unit-map-candidate.md"
+        self.assertTrue(candidate.is_file())
+        self.assertEqual(candidate.read_text(encoding="utf-8"), VALID_MAP)
+        self.assertEqual(result["unit_count"], 2)
+        self.assertEqual(result["candidate_path"], str(candidate))
+        record = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(record["candidate_path"], str(candidate))
+
+    def test_large_map_persisted_intact(self):
+        """大单元图(30 单元)完整落盘,unit_count 与正文一致,不截断。"""
+        big_map = "\n\n".join(
+            unit_section(f"U{n}", f"批量单元{n}", files=f"runtime/m{n}.py")
+            for n in range(1, 31))
+        result = self.launch(self.stub_result(big_map), self.task())
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(result["unit_count"], 30)
+        self.assertEqual(Path(result["candidate_path"]).read_text(encoding="utf-8"), big_map)
+
+    def test_invalid_candidate_is_never_persisted(self):
+        """无效候选不落盘、不返回候选路径,旧尝试的候选文件不受影响。"""
+        result = self.launch(self.stub_result("这不是单元图"), self.task())
+        self.assertFalse(result["ok"])
+        self.assertNotIn("unit_count", result)
+        self.assertNotIn("candidate_path", result)
+        run_dir = self.flow_root / "runs" / result["run_id"]
+        self.assertEqual(list(run_dir.rglob("unit-map-candidate.md")), [])
+
     def test_invalid_result_fails_without_candidate_map(self):
         """替身回非单元图:ok=False、deliverable=invalid、返回体无 unit_map 键。"""
         result = self.launch(self.stub_result("这不是单元图"), self.task())
