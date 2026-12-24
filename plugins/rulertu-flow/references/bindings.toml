@@ -1,0 +1,34 @@
+# 三角色跨宿主绑定表(实施计划 2026-12-24 第 1 节)。
+# kind = "external" 经外部 CLI 委派;kind = "native" 由宿主主会话派发原生独立会话。
+# 模型组合属待验证选择,实测后可调整;缺失任一必填字段时 contracts.load_bindings 拒绝加载。
+
+[planner]
+kind = "external"
+cli = "claude"
+
+[planner.model]
+name = "opus"
+
+[executor]
+kind = "external"
+cli = "codex"
+
+[executor.model]
+profile = "glm"
+name = "glm-5.3-flash"
+reasoning = "max"
+
+[auditor]
+kind = "native"
+
+[auditor.host.zcode]
+name = "glm-5.4"
+reasoning = "max"
+
+[auditor.host.claude-code]
+name = "opus"
+# 不指定推理档:缺省即不传
+
+[auditor.host.codex]
+name = "gpt-6.3-astra"
+reasoning = "high"
