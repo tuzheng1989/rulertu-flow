@@ -147,6 +147,13 @@ class RunEventsTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(events.read_text(encoding="utf-8"), "done\n")
 
+    def test_oversized_stdin_to_child_that_never_reads_it_does_not_block_past_timeout(self):
+        # 委派文本可远超管道缓冲区;子进程不读 stdin 直接睡死时,写入线程不得阻塞
+        # 主线程,超时清理必须按时生效(评审建议-1 的回归钉子)。
+        oversized = "delegation 委派\n" * 60000  # 约 1 MB,超过 Windows 管道缓冲区
+        rc, _, _ = self.launch("import time; time.sleep(30)", stdin_text=oversized, timeout=1, heartbeat=0.2)
+        self.assertEqual(rc, -1)
+
 
 class ProbeCliTests(unittest.TestCase):
     def setUp(self):

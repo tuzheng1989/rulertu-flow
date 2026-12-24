@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import threading
 import sys
 import tempfile
 import time
@@ -160,8 +161,9 @@ def run_events(
     """Run prefix with delegation text on stdin; stdout/stderr land on the given paths.
 
     env=None inherits the parent environment untouched. On timeout or spawn
-    failure the process tree is cleaned up and -1 is returned. stdin_text must
-    stay within the pipe buffer unless the child consumes it.
+    failure the process tree is cleaned up and -1 is returned. stdin_text is
+    fed from a daemon thread so oversized delegations never block the caller
+    past the timeout when the child exits without consuming stdin.
     """
     with events_path.open("w", encoding="utf-8", newline="\n") as events, stderr_path.open(
         "w", encoding="utf-8", newline="\n"
@@ -171,12 +173,14 @@ def run_events(
                 prefix, cwd=cwd, stdin=subprocess.PIPE, stdout=events, stderr=errors,
                 env=env, start_new_session=os.name != "nt",
             ) as proc:
-                try:
-                    if stdin_text:
-                        proc.stdin.write(stdin_text.encode("utf-8"))
-                    proc.stdin.close()
-                except OSError:
-                    pass  # child may exit without reading stdin; its exit code decides
+                def feed_stdin():
+                    try:
+                        if stdin_text:
+                            proc.stdin.write(stdin_text.encode("utf-8"))
+                        proc.stdin.close()
+                    except (OSError, ValueError):
+                        pass  # child may exit without reading stdin; its exit code decides
+                threading.Thread(target=feed_stdin, daemon=True).start()
                 code = wait_with_cleanup(proc, timeout, heartbeat, label=label)
         except (OSError, subprocess.TimeoutExpired) as exc:
             print(f"process failure: {exc}", file=errors)
