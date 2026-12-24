@@ -108,8 +108,8 @@ def _contract_version() -> str | None:
 
     try:
         root = read_role.subagents_root(PLUGIN_ROOT, None)
-    except ValueError:
-        return None
+    except (ValueError, OSError):
+        return None  # 缓存目录整体缺失等环境缺口:版本留空,不让 doctor 整体失败
     return root.name if re.fullmatch(r"\d+\.\d+\.\d+", root.name) else None
 
 
