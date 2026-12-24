@@ -1,0 +1,275 @@
+"""Claude Code CLI dispatcher for the external Planner role.
+
+build_command assembles the non-interactive ``claude -p`` argv, build_delegation
+wraps the frozen planner contract and delegation header, parse_result reads the
+``--output-format json`` stdout object, validate_unit_map checks the returned
+candidate unit map, and run_planner orchestrates one state-recorded attempt.
+Nothing here writes .flow/unit-map.md: the host reviews the candidate and
+persists the map itself.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+from runtime import contracts, runner, state
+
+RECURSION_MARKER = "RULERTU_AGENT_ACTIVE"
+BINDINGS = Path(__file__).resolve().parents[2] / "references" / "bindings.toml"
+_PLANNER_TOOLS = "Read,Glob,Grep"
+
+_UNIT_FIELDS = ("目标", "文件边界", "依赖", "验收与判分命令", "风险档")
+# 标题与字段行同时兼容半角/全角冒号(委派头模板用全角冒号,U4 已踩过转写退化的坑)
+_HEADING_RE = re.compile(r"^##\s*(U\d+)\s*[:：]\s*(\S.*)$")
+_FIELD_RE = re.compile(r"^(?:-\s*)?(目标|文件边界|依赖|验收与判分命令|风险档)\s*[:：]\s*(.*)$")
+_LIST_SEPARATOR_RE = re.compile(r"[,，、]")
+
+# 委派头为冻结文案,逐字对应规格;字段模板用全角冒号,与单元图校验的双冒号兼容对应
+_HEADER_LINES = (
+    "## 委派头",
+    "- 任务:把下方定稿方案拆成单元图。",
+    "- 产出模式:返回正文(把完整单元图正文作为回报主体,不写文件)。",
+    "- 单元图格式(硬要求,每个单元一节,字段行顶格):",
+    "## <单元编号>: <标题>",
+    "- 目标:<一句话>",
+    "- 文件边界:<逗号或顿号分隔的路径清单>",
+    "- 依赖:<逗号或顿号分隔的单元编号,无依赖写 无>",
+    "- 验收与判分命令:<每条验收附一条命令,以退出码为结论>",
+    "- 风险档:<普通|高危>,高危附触发判据",
+)
+
+
+class PlannerError(ValueError):
+    """Refused dispatch or unusable planner output."""
+
+
+def build_command(prefix: list[str], *, model: str) -> list[str]:
+    """Assemble the non-interactive planner argv: read-only tools, JSON stdout."""
+    return [*prefix, "-p", "--model", model, "--tools", _PLANNER_TOOLS, "--output-format", "json"]
+
+
+def _indented(text: str) -> list[str]:
+    return [f"  {line}" if line else "" for line in text.splitlines()]
+
+
+def build_delegation(contract: str, plan_text: str, decisions: str) -> str:
+    """Assemble the planner delegation: full contract, separator, frozen header."""
+    lines = [
+        contract.rstrip("\n"),
+        "",
+        "---",
+        "",
+        *_HEADER_LINES,
+        "- 已裁决取舍:",
+        *_indented(decisions),
+        "- 定稿方案:",
+        *_indented(plan_text),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def parse_result(raw_text: str) -> dict:
+    """Extract {"result", "session_id", "raw"} from one ``--output-format json`` stdout."""
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise PlannerError(f"planner stdout is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise PlannerError(f"planner stdout is not a JSON object: {type(data).__name__}")
+    if not isinstance(data.get("result"), str):
+        raise PlannerError("planner stdout JSON has no string field: result")
+    session_id = data.get("session_id")
+    if not isinstance(session_id, str):
+        session_id = None
+    return {"result": data["result"], "session_id": session_id, "raw": data}
+
+
+def _split_list(value: str) -> list[str]:
+    return [item.strip() for item in _LIST_SEPARATOR_RE.split(value) if item.strip()]
+
+
+def _find_cycle(units: list[dict]) -> str | None:
+    """Return one unit id sitting on a dependency cycle (iterative DFS), or None."""
+    ids = {unit["id"] for unit in units}
+    graph = {unit["id"]: [dep for dep in unit["deps"] if dep in ids] for unit in units}
+    white, gray, black = 0, 1, 2
+    color = dict.fromkeys(ids, white)
+    for root in graph:
+        if color[root]:
+            continue
+        color[root] = gray
+        stack = [(root, iter(graph[root]))]
+        while stack:
+            node, edges = stack[-1]
+            for dep in edges:
+                if color[dep] == gray:
+                    return dep
+                if color[dep] == white:
+                    color[dep] = gray
+                    stack.append((dep, iter(graph[dep])))
+                    break
+            else:
+                color[node] = black
+                stack.pop()
+    return None
+
+
+def validate_unit_map(text: str) -> dict:
+    """Validate a candidate unit map; every problem lands in errors, nothing raises.
+
+    Checks in order: at least one unit section, five field lines present and
+    non-empty, risk level in {普通, 高危}, no duplicate ids, no unknown
+    dependency, no dependency cycle (DFS), no file claimed by two units.
+    """
+    errors: list[str] = []
+    entries: list[dict] = []
+    current: dict | None = None
+    for line in text.splitlines():
+        heading = _HEADING_RE.match(line)
+        if heading:
+            if current is not None:
+                entries.append(current)
+            current = {"id": heading.group(1), "title": heading.group(2).strip(),
+                       "values": dict.fromkeys(_UNIT_FIELDS, None)}
+            continue
+        if current is not None:
+            field = _FIELD_RE.match(line)
+            if field:
+                current["values"][field.group(1)] = field.group(2).strip()
+    if current is not None:
+        entries.append(current)
+
+    if not entries:
+        errors.append("no unit section found: need at least one '## U<n>: <title>' heading")
+        return {"valid": False, "errors": errors, "units": []}
+
+    units = []
+    for entry in entries:
+        uid, values = entry["id"], entry["values"]
+        # 1/2. 五项字段行齐全且非空
+        for label in _UNIT_FIELDS:
+            value = values[label]
+            if value is None:
+                errors.append(f"unit {uid}: missing field {label}")
+            elif not value:
+                errors.append(f"unit {uid}: empty field {label}")
+        # 3. 风险档 ∈ {普通, 高危};高危可附触发判据文字
+        risk = values["风险档"] or ""
+        if risk and risk != "普通" and not risk.startswith("高危"):
+            errors.append(f"unit {uid}: invalid risk level: {risk!r}")
+        units.append({
+            "id": uid,
+            "title": entry["title"],
+            "goal": values["目标"] or "",
+            "files": _split_list(values["文件边界"] or ""),
+            "deps": [] if values["依赖"] == "无" else _split_list(values["依赖"] or ""),
+            "acceptance": values["验收与判分命令"] or "",
+            "risk": risk,
+        })
+
+    # 4. 重复编号
+    seen: set[str] = set()
+    for uid in (unit["id"] for unit in units):
+        if uid in seen:
+            errors.append(f"duplicate unit id: {uid}")
+        seen.add(uid)
+
+    # 5. 依赖引用未知编号
+    for unit in units:
+        for dep in unit["deps"]:
+            if dep not in seen:
+                errors.append(f"unit {unit['id']}: dependency on unknown unit: {dep}")
+
+    # 6. 依赖成环(DFS)
+    cycle = _find_cycle(units)
+    if cycle is not None:
+        errors.append(f"dependency cycle detected involving unit {cycle}")
+
+    # 7. 文件冲突:一个文件只归属一个单元
+    owner: dict[str, str] = {}
+    for unit in units:
+        for path in unit["files"]:
+            if path not in owner:
+                owner[path] = unit["id"]
+            elif owner[path] != unit["id"]:
+                errors.append(f"file claimed by multiple units: {path} ({owner[path]} and {unit['id']})")
+
+    return {"valid": not errors, "errors": errors, "units": units}
+
+
+def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
+                heartbeat: float | None = None, cli_path: str | None = None) -> dict:
+    """Dispatch one planner attempt end to end; never writes .flow/unit-map.md.
+
+    Success returns {"ok", "run_id", "session_id", "units", "unit_map", "valid",
+    "errors"}; any failure (non-zero exit, unusable stdout, invalid map) closes
+    the attempt as failed/invalid and returns only {"ok", "run_id", "errors",
+    "valid"} so no candidate body can ever shadow the previous unit map.
+    """
+    if os.environ.get(RECURSION_MARKER):
+        raise PlannerError("nested dispatch refused")
+    # seconds 求值前置到绑定解析与任何记录写入之前:非法 env 值直接抛 RunError,不留 running 残留
+    timeout = timeout or runner.seconds("RULERTU_PLANNER_TIMEOUT", 1800)
+    heartbeat = heartbeat or runner.seconds("RULERTU_PLANNER_HEARTBEAT", 60)
+    bindings = contracts.load_bindings(BINDINGS)
+    binding = contracts.binding_for(bindings, task["host"], "planner")
+    prefix = runner.resolve_cli(binding["cli"], explicit=cli_path)
+    contract = contracts.load_contract("planner")
+    delegation = build_delegation(contract, task["plan_text"], task["decisions"])
+
+    run_dir = state.create_run(
+        flow_root,
+        workflow_id=task["workflow_id"],
+        host=task["host"],
+        role="planner",
+        unit_id="unit-map",
+        repo=task["repo"],
+        worktree=task.get("worktree", task["repo"]),
+        branch=task.get("branch", "main"),
+        base_commit=task.get("base_commit", "HEAD"),
+        base_branch=task.get("branch", "main"),
+        requested={"profile": binding["profile"], "model": binding["model"],
+                   "reasoning": binding["reasoning"]},
+    )
+    attempt = state.start_attempt(run_dir, {"delegation": delegation})
+    code = runner.run_events(
+        build_command(prefix, model=binding["model"]),
+        cwd=task["repo"],
+        stdin_text=delegation,
+        events_path=attempt / "events.jsonl",
+        stderr_path=attempt / "stderr.log",
+        timeout=timeout,
+        heartbeat=heartbeat,
+        label="Claude Planner",
+        env={**os.environ, RECURSION_MARKER: "1"},
+    )
+
+    events_text = (attempt / "events.jsonl").read_text(encoding="utf-8", errors="replace")
+    errors: list[str] = []
+    units: list[dict] = []
+    session_id = None
+    result_text = None
+    try:
+        parsed = parse_result(events_text)
+        session_id = parsed["session_id"]
+        result_text = parsed["result"]
+        report = validate_unit_map(result_text)
+        errors = list(report["errors"])
+        units = list(report["units"])
+    except PlannerError as exc:
+        errors = [str(exc)]
+    if code != 0:
+        errors.append(f"planner process exited with code {code}")
+    valid = code == 0 and not errors and result_text is not None
+
+    if not valid:
+        state.finish_attempt(run_dir, state="failed", process_exit=code,
+                             deliverable="invalid", result_data={"errors": errors})
+        return {"ok": False, "run_id": run_dir.name, "errors": errors, "valid": False}
+
+    state.finish_attempt(run_dir, state="finished", process_exit=code, deliverable="valid",
+                         result_data={"session_id": session_id, "units": units, "errors": []})
+    return {"ok": True, "run_id": run_dir.name, "session_id": session_id, "units": units,
+            "unit_map": result_text, "valid": True, "errors": []}
