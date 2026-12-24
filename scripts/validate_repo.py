@@ -73,6 +73,17 @@ def check_knowledge(root: Path, plugins: set[str]) -> list[str]:
     return errors
 
 
+def check_frontmatter(plugins: Path) -> list[str]:
+    """Check metadata is a mapping in every shipped SKILL.md, including nested ones the hosts also register."""
+    errors: list[str] = []
+    for skill in sorted(plugins.glob("*/skills/**/SKILL.md")):
+        front = re.match(r"^---\n(.*?)\n---\n", skill.read_text(encoding="utf-8"), re.DOTALL)
+        if front:
+            # Codex 把 metadata 反序列化为结构体：字符串或序列会让整份技能被拒载，只放行块状（行内留空）与流式（{ 开头）映射
+            require(not re.search(r"^metadata:[ \t]*[^\s{]", front[1], re.M), f"metadata must be a mapping: {skill}", errors)
+    return errors
+
+
 def validate() -> list[str]:
     errors: list[str] = []
     codex_manifest = load(PLUGIN / ".codex-plugin" / "plugin.json")
@@ -107,6 +118,7 @@ def validate() -> list[str]:
                     require(commit.returncode == 0 and '"additionalContext"' in commit.stdout, "hook must remind on git commit", errors)
 
     errors.extend(check_knowledge(ROOT, {entry["name"] for entry in codex_market["plugins"]}))
+    errors.extend(check_frontmatter(ROOT / "plugins"))
     require((PLUGIN / "skills/reconcile/scripts/inventory.py").is_file(), "reconcile inventory missing", errors)
     plugin_dirs = sorted(d for d in (ROOT / "plugins").iterdir() if d.is_dir())
     require({d.name for d in plugin_dirs} == {e["name"] for e in claude_market["plugins"]}, "Claude marketplace entries and plugin dirs differ", errors)

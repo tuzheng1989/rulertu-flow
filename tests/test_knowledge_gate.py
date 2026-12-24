@@ -7,7 +7,40 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from validate_repo import check_knowledge  # noqa: E402
+from validate_repo import check_frontmatter, check_knowledge  # noqa: E402
+
+
+class FrontmatterGateTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.plugins = Path(temp.name) / "plugins"
+        # 子技能藏在 skills 下三层，门禁必须扫到这一层
+        self.skill = self.plugins / "work-skills/skills/data-analysis/capability/excel-result-export/formatted-export/SKILL.md"
+        self.skill.parent.mkdir(parents=True)
+
+    def check(self, front):
+        self.skill.write_text(f"---\n{front}\n---\n# body\n", encoding="utf-8")
+        return check_frontmatter(self.plugins)
+
+    def test_scalar_and_sequence_metadata_rejected_three_levels_down(self):
+        cases = (
+            "name: formatted-export-with-parquet\ndescription: \"probe\"\n"
+            r'metadata: "{\"nanobot\": {\"requires\": {\"pip\": [\"pandas\", \"pyarrow\", \"openpyxl\"]}}}"',
+            "name: x\ndescription: probe\nmetadata: [a, b]",
+            "name: x\ndescription: probe\nmetadata: |\n  {\"a\": 1}",
+        )
+        for front in cases:
+            self.assertTrue(any("metadata must be a mapping" in error for error in self.check(front)), front)
+
+    def test_mapping_or_absent_metadata_accepted(self):
+        cases = (
+            "name: x\ndescription: probe",
+            "name: x\ndescription: probe\nmetadata:\n  nanobot:\n    requires:\n      pip: [pandas, pyarrow, openpyxl]",
+            "name: x\ndescription: probe\nmetadata: {nanobot: {requires: {pip: [pandas]}}}",
+        )
+        for front in cases:
+            self.assertEqual(self.check(front), [], front)
 
 
 class KnowledgeGateTests(unittest.TestCase):
