@@ -93,6 +93,9 @@ class DoctorTests(CliTestCase):
         planner = report["roles"]["planner"]
         self.assertEqual((planner["kind"], planner["cli"], planner["model"]), ("external", "claude", "opus"))
         self.assertEqual(planner["resolved"]["version"], "9.9.9")
+        self.assertEqual(planner["resolved"]["source"], "npm-wrapper")
+        self.assertIsNone(report["contract_version"])  # 源码布局无缓存版本号
+        self.assertIn("contract_version", report)
         executor = report["roles"]["executor"]
         self.assertEqual((executor["profile"]["exists"], executor["model"]),
                          (False, "glm-5.3-flash"))
@@ -103,7 +106,7 @@ class DoctorTests(CliTestCase):
 
     def test_doctor_refuses_unknown_host_before_any_probe(self):
         with self.assertRaises(SystemExit):
-            agent.main(["agent.py", "doctor", "--host", "cursor"])
+            agent.main(["doctor", "--host", "cursor"])
 
 
 class RunWiringTests(CliTestCase):

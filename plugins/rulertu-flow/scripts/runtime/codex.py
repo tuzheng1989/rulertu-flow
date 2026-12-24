@@ -194,9 +194,9 @@ def execute(task: dict, *, flow_root: Path, timeout: float | None = None,
         requested={"profile": binding["profile"], "model": binding["model"],
                    "reasoning": binding["reasoning"]},
     )
-    if on_run_id:
-        on_run_id(run_dir.name)  # 启动前立即向主控暴露 run ID,便于并行跟踪
     attempt = state.start_attempt(run_dir, {"task": dict(task), "delegation": delegation})
+    if on_run_id:
+        on_run_id(run_dir.name)  # 与 claude.run_planner 对齐:run 记录建立后、子进程启动前输出
     prefix = runner.resolve_cli(binding["cli"], explicit=cli_path)
     argv = build_first_command(prefix, binding, task["worktree"], attempt / "report.md")
     code = runner.run_events(

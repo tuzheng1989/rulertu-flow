@@ -25,6 +25,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN_ROOT / "scripts"))
 
 from runtime import auditor, claude, codex, contracts, runner, state  # noqa: E402
+import read_role  # noqa: E402  同目录脚本,复用契约布局解析
 
 EXIT_OK, EXIT_FAILED, EXIT_INPUT = 0, 1, 2
 BINDINGS = PLUGIN_ROOT / "references" / "bindings.toml"
@@ -92,7 +93,28 @@ def _profile_status(profile: str) -> dict:
             "hint": None if path.is_file() else f"missing profile file: {path}"}
 
 
+def _cli_source(argv: list[str] | None) -> str | None:
+    """Infer where the resolved prefix came from; mirrors runner's resolution order."""
+    if not argv:
+        return None
+    if len(argv) > 1:
+        return "npm-wrapper"
+    return "explicit-or-native"
+
+
+def _contract_version() -> str | None:
+    """Active subagents cache version in marketplace layouts; None in source layout."""
+    import re
+
+    try:
+        root = read_role.subagents_root(PLUGIN_ROOT, None)
+    except ValueError:
+        return None
+    return root.name if re.fullmatch(r"\d+\.\d+\.\d+", root.name) else None
+
+
 def cmd_doctor(args) -> int:
+    contract_version = _contract_version()
     roles: dict = {}
     for role in contracts.ROLES:
         binding = _binding(args.host, role)
@@ -101,9 +123,10 @@ def cmd_doctor(args) -> int:
         if binding["kind"] == "external":
             entry["cli"] = binding["cli"]
             try:
-                entry["resolved"] = runner.probe_cli(runner.resolve_cli(binding["cli"]))
+                prefix = runner.resolve_cli(binding["cli"])
+                entry["resolved"] = {**runner.probe_cli(prefix), "source": _cli_source(prefix)}
             except runner.RunError as exc:
-                entry["resolved"] = {"argv": None, "version": None, "error": str(exc)}
+                entry["resolved"] = {"argv": None, "version": None, "error": str(exc), "source": None}
             if role == "executor":
                 entry["profile"] = _profile_status(binding["profile"])
         else:
@@ -114,7 +137,7 @@ def cmd_doctor(args) -> int:
         except contracts.ContractError as exc:
             entry["contract"] = {"ok": False, "error": str(exc)}
         roles[role] = entry
-    emit({"host": args.host, "roles": roles})
+    emit({"host": args.host, "contract_version": contract_version, "roles": roles})
     return EXIT_OK
 
 
