@@ -99,7 +99,7 @@ class BrokenTableTests(unittest.TestCase):
                 '[auditor.host.codex]\nname = "gpt-6.3-astra"\nreasoning = "high"', ""),
             "native host without model name": self.FULL.replace(
                 '[auditor.host.claude-code]\nname = "opus"', '[auditor.host.claude-code]'),
-            "unknown kind": self.FULL.replace('cli = "claude"', 'kind = "hybrid"\ncli = "claude"'),
+            "unknown kind": '[planner]\nkind = "hybrid"\n',
             "blank model name": self.FULL.replace('name = "opus"', 'name = "  "'),
         }
         for label, text in cases.items():
