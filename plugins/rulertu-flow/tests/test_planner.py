@@ -44,10 +44,16 @@ VALID_MAP = "\n\n".join([
                  deps="U1", risk="高危:改动跨模块公共契约"),
 ])
 
-# 替身 CLI:吃掉 stdin 委派,读取 argv[1] 指向的正文文件,按 --output-format json 的形状回写 stdout
+# 回读型替身 CLI:校验 stdin 委派确实含关键标记(契约固定短语/方案正文/取舍正文),
+# 缺失即非零退出并在 stderr 说明——"委派经 stdin 传递"由测试套件直接钉住
 RESULT_STUB = (
     "import json, sys\n"
-    "sys.stdin.buffer.read()\n"
+    "stdin_text = sys.stdin.buffer.read().decode('utf-8', 'replace')\n"
+    "markers = ('单元图撰写者', '定稿方案正文', '取舍甲、取舍乙')\n"
+    "missing = [marker for marker in markers if marker not in stdin_text]\n"
+    "if missing:\n"
+    "    print('delegation markers missing on stdin: ' + ', '.join(missing), file=sys.stderr)\n"
+    "    sys.exit(9)\n"
     "text = open(sys.argv[1], encoding='utf-8').read()\n"
     "sys.stdout.buffer.write(json.dumps({'result': text, 'session_id': 'sess-planner-1'}).encode('ascii'))\n"
 )
@@ -331,6 +337,16 @@ class RunPlannerTests(unittest.TestCase):
                 claude.run_planner(self.task(), flow_root=self.flow_root)
         launch.assert_not_called()
         self.assertIn("nested dispatch refused", str(ctx.exception))
+        self.assertFalse((self.flow_root / "runs").exists())
+
+    def test_invalid_timeout_env_refuses_before_any_record(self):
+        """RULERTU_PLANNER_TIMEOUT 非法:抛 RunError 且 flow_root 下无 runs 目录残留。"""
+        with environment(RULERTU_PLANNER_TIMEOUT="nope"), \
+                mock.patch.object(claude.runner, "resolve_cli") as resolve:
+            with self.assertRaises(claude.runner.RunError) as ctx:
+                claude.run_planner(self.task(), flow_root=self.flow_root)
+        resolve.assert_not_called()
+        self.assertIn("RULERTU_PLANNER_TIMEOUT", str(ctx.exception))
         self.assertFalse((self.flow_root / "runs").exists())
 
 

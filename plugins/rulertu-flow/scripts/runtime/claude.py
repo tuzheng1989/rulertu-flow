@@ -210,6 +210,9 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     """
     if os.environ.get(RECURSION_MARKER):
         raise PlannerError("nested dispatch refused")
+    # seconds 求值前置到绑定解析与任何记录写入之前:非法 env 值直接抛 RunError,不留 running 残留
+    timeout = timeout or runner.seconds("RULERTU_PLANNER_TIMEOUT", 1800)
+    heartbeat = heartbeat or runner.seconds("RULERTU_PLANNER_HEARTBEAT", 60)
     bindings = contracts.load_bindings(BINDINGS)
     binding = contracts.binding_for(bindings, task["host"], "planner")
     prefix = runner.resolve_cli(binding["cli"], explicit=cli_path)
@@ -237,8 +240,8 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
         stdin_text=delegation,
         events_path=attempt / "events.jsonl",
         stderr_path=attempt / "stderr.log",
-        timeout=timeout or runner.seconds("RULERTU_PLANNER_TIMEOUT", 1800),
-        heartbeat=heartbeat or runner.seconds("RULERTU_PLANNER_HEARTBEAT", 60),
+        timeout=timeout,
+        heartbeat=heartbeat,
         label="Claude Planner",
         env={**os.environ, RECURSION_MARKER: "1"},
     )
