@@ -357,13 +357,18 @@ class CheckItemTests(unittest.TestCase):
         self.assertIn("命令原文", result["reasons"][0])
 
     def test_unrelated_command_line_with_bare_number_is_blocked(self):
-        """无关命令行 + 裸序号退出码:前置命令行不得被覆写丢弃。"""
+        """无关命令行 + 裸序号退出码:前置命令行不得被覆写丢弃。
+
+        「疑似替换」断言独立钉住 parse 半边:仅回退覆写丢弃时,替换路径被
+        「缺少命令原文」拦截仍 blocked,但不出现疑似替换文案,用例照红。
+        """
         rerun = ("echo 无关命令\nC1 退出码 0\nC2 退出码 0\n"
                  "- 派发配置:模型 glm-5.4 / 推理档 max")
         result = auditor.record_result(
             BINDING, HEADER_TWO, make_report(rerun=rerun), "interface-evidence")
         self.assertEqual(result["verdict"], "blocked")
         self.assertIn("C1", result["reasons"][0])
+        self.assertIn("疑似替换", result["reasons"][0])
 
     def test_command_with_c_token_is_matched_by_text_not_number(self):
         """判分命令自身含 C<数字> 令牌(pytest -k C2)时不误提序号,按原文匹配。"""

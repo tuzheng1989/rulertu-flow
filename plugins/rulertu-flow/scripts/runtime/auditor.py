@@ -232,6 +232,7 @@ def _bind_entries(entries: list[dict], scoring_commands: list[str]) -> tuple[dic
     """
     spec = {f"C{index}": item for index, item in enumerate(scoring_commands, 1)}
     bound: dict[str, list[int]] = {}
+    failed_keys: set[str] = set()  # 已因绑定错误单独报过根因的序号,不再重复计缺项
     errors: list[str] = []
     for entry in entries:
         key = entry["id"]
@@ -239,6 +240,7 @@ def _bind_entries(entries: list[dict], scoring_commands: list[str]) -> tuple[dic
             if key not in spec:
                 errors.append(f"回报序号 {key} 不在委派判分清单中")
                 continue
+            failed_keys.add(key)
             reported = _normalized_command(_CHECK_PREFIX.sub("", entry["command"] or ""))
             if not reported:
                 # 裸序号条目(无命令原文)无法核对替换,不得短路放行(U1 评审 F1)
@@ -263,7 +265,7 @@ def _bind_entries(entries: list[dict], scoring_commands: list[str]) -> tuple[dic
                 continue
             key = candidates[0]
         bound.setdefault(key, []).append(entry["code"])
-    missing = [name for name in spec if name not in bound]
+    missing = [name for name in spec if name not in bound and name not in failed_keys]
     for name, codes in bound.items():
         if len(set(codes)) > 1:
             errors.append(f"{name} 重复回报且退出码相互冲突:{codes}")
