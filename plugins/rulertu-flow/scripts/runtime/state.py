@@ -162,6 +162,8 @@ def start_attempt(run_dir, task: dict) -> Path:
     run_dir = Path(run_dir)
     with lock(run_dir):
         status = _load_status(run_dir)
+        if status["state"] not in STATES:
+            raise StateError(f"corrupted status state {status['state']!r}; refuse to continue")
         if status["state"] == "running":
             raise StateError(f"attempt {status.get('attempt')} is still running; close it first")
         number = int(status.get("attempt", 0)) + 1
@@ -268,7 +270,11 @@ def needs_verification(run_dir) -> list[str]:
     if status["state"] != "running":
         return []
     checklist = list(_RUNNING_CHECKLIST)
-    attempt_dir = run_dir / "attempts" / str(int(status.get("attempt", 0)))
+    try:
+        attempt = int(status.get("attempt", 0))
+    except (TypeError, ValueError) as exc:
+        raise StateError(f"corrupted attempt number in status: {status.get('attempt')!r}") from exc
+    attempt_dir = run_dir / "attempts" / str(attempt)
     if (attempt_dir / "events.jsonl").is_file() and not (attempt_dir / "result.json").is_file():
         checklist.append(_UNREPORTED_SESSION)
     return checklist

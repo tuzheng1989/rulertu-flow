@@ -246,6 +246,25 @@ class StateMachineTests(RunTestCase):
                         self.run_dir, state=bad, process_exit=0, deliverable="valid", result_data={}
                     )
 
+    def test_finish_attempt_refuses_from_terminal_state(self):
+        self.start()
+        self.finish()
+        with self.assertRaises(state.StateError):
+            self.finish()
+        self.assertEqual(self.load_status()["state"], "finished")
+
+    def test_corrupted_status_state_refuses_dispatch_and_broken_attempt_raises_state_error(self):
+        self.start()
+        raw = json.loads((self.run_dir / "status.json").read_text(encoding="utf-8"))
+        raw["attempt"] = "not-a-number"
+        (self.run_dir / "status.json").write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(state.StateError):
+            state.needs_verification(self.run_dir)
+        raw["state"] = "banana"
+        (self.run_dir / "status.json").write_text(json.dumps(raw), encoding="utf-8")
+        with self.assertRaises(state.StateError):
+            self.start()
+
     def test_record_gate_requires_terminal_state_and_known_outcome(self):
         with self.assertRaises(state.StateError):
             state.record_gate(self.run_dir, "passed")
