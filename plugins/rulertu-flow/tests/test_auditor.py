@@ -347,6 +347,34 @@ class CheckItemTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "passed")
         self.assertEqual(result["checks"], {"C1": 0})
 
+    def test_bare_check_number_without_command_text_is_blocked(self):
+        """裸序号条目(无命令原文)不得通过——替换意图不能靠省略命令原文绕过。"""
+        rerun = ("C1 退出码 0\nC2 退出码 0\n"
+                 "- 派发配置:模型 glm-5.4 / 推理档 max")
+        result = auditor.record_result(
+            BINDING, HEADER_TWO, make_report(rerun=rerun), "interface-evidence")
+        self.assertEqual(result["verdict"], "blocked")
+        self.assertIn("命令原文", result["reasons"][0])
+
+    def test_unrelated_command_line_with_bare_number_is_blocked(self):
+        """无关命令行 + 裸序号退出码:前置命令行不得被覆写丢弃。"""
+        rerun = ("echo 无关命令\nC1 退出码 0\nC2 退出码 0\n"
+                 "- 派发配置:模型 glm-5.4 / 推理档 max")
+        result = auditor.record_result(
+            BINDING, HEADER_TWO, make_report(rerun=rerun), "interface-evidence")
+        self.assertEqual(result["verdict"], "blocked")
+        self.assertIn("C1", result["reasons"][0])
+
+    def test_command_with_c_token_is_matched_by_text_not_number(self):
+        """判分命令自身含 C<数字> 令牌(pytest -k C2)时不误提序号,按原文匹配。"""
+        header = {**HEADER_TWO, "scoring_commands": ["pytest -k C2", CMD_B]}
+        rerun = ("pytest -k C2\n退出码 0\nC2: " + CMD_B + "\n退出码 0\n"
+                 "- 派发配置:模型 glm-5.4 / 推理档 max")
+        result = auditor.record_result(BINDING, header, make_report(rerun=rerun),
+                                       "interface-evidence")
+        self.assertEqual(result["verdict"], "passed")
+        self.assertEqual(result["checks"], {"C1": 0, "C2": 0})
+
     def test_ambiguous_legacy_command_is_blocked(self):
         header = {**HEADER_TWO, "scoring_commands": [CMD_A, CMD_A]}
         rerun = (f"{CMD_A}\n退出码 0\n{CMD_A}\n退出码 1\n"
@@ -419,6 +447,21 @@ class TraceTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "findings")
         self.assertEqual(result["trace"]["status"], "unresolved")
         self.assertTrue(result["trace"]["gaps"])
+
+    def test_unnumbered_mandatory_with_trace_section_is_unresolved(self):
+        """必修无编号且追溯段在场:编号缺口检查不依赖追溯段存在与否(U1 评审 F2)。"""
+        report = make_report(mandatory="- 修复错误处理",
+                             trace="F1:已查明(证据:attempts/1/events.jsonl:9)")
+        result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+        self.assertEqual(result["trace"]["status"], "unresolved")
+        self.assertTrue(any("F 编号" in gap for gap in result["trace"]["gaps"]))
+
+    def test_trace_id_not_matching_any_finding_is_not_evidence(self):
+        """追溯「已查明」行编号不对应任何必修项时不得充当证据(U1 评审 F2 探针 T7)。"""
+        report = make_report(trace="F9:已查明(证据:attempts/1/events.jsonl:9)")
+        result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+        self.assertEqual(result["trace"]["status"], "unresolved")
+        self.assertTrue(any("F9" in gap for gap in result["trace"]["gaps"]))
 
 
 if __name__ == "__main__":

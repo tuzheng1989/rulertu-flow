@@ -30,7 +30,8 @@ _CLAIMED_MODEL = re.compile(r"模型[:：\s]*([^\s/]+)")
 _HEAD_COLONS = (":", chr(0xFF1A))  # 半角冒号与全角冒号(U+FF1A),显式构造防止转写退化
 _MANDATORY_PLACEHOLDERS = ("无", "None")  # 防御中文习惯占位写法
 _CHECK_ID = re.compile(r"\bC(\d+)\b")
-_CHECK_PREFIX = re.compile(r"^\s*-?\s*C\d+\s*[:：、,，]?\s*")
+# 序号只认前缀形态(C1:/C1 、C1 …),判分命令自身含 C<数字> 令牌(pytest -k C2)不误提
+_CHECK_PREFIX = re.compile(r"^\s*-?\s*C(\d+)\s*[:：、,，]?\s*")
 _FINDING_ID = re.compile(r"\bF(\d+)\b")
 _TRACE_DETAIL = re.compile(r"[(（](?:证据|缺口)[:：]([^)）]+)[)）]")
 _TRACE_RESOLVED = "已查明"
@@ -212,9 +213,9 @@ def _parse_rerun(body: str) -> list[dict]:
         match = _EXIT_CODE.search(line)
         if match:
             head = line[:match.start()].rstrip(" \t->—→:：").strip()
-            if head:
-                command = head  # 同行形态:退出码前的文本就是命令
-            id_match = _CHECK_ID.search(line) or (command and _CHECK_ID.search(command))
+            if head and _CHECK_PREFIX.sub("", head).strip():
+                command = head  # 同行形态且确有命令原文;裸序号行不覆盖前面的命令行
+            id_match = _CHECK_PREFIX.match(line) or (command and _CHECK_PREFIX.match(command))
             entries.append({"id": f"C{id_match.group(1)}" if id_match else None,
                             "command": command, "code": int(match.group(1))})
             command = None
@@ -239,7 +240,11 @@ def _bind_entries(entries: list[dict], scoring_commands: list[str]) -> tuple[dic
                 errors.append(f"回报序号 {key} 不在委派判分清单中")
                 continue
             reported = _normalized_command(_CHECK_PREFIX.sub("", entry["command"] or ""))
-            if reported and not _command_matches(reported, spec[key]):
+            if not reported:
+                # 裸序号条目(无命令原文)无法核对替换,不得短路放行(U1 评审 F1)
+                errors.append(f"{key} 回报缺少命令原文,无法核对是否与委派一致")
+                continue
+            if not _command_matches(reported, spec[key]):
                 errors.append(f"{key} 回报的命令与委派不符,疑似替换")
                 continue
         else:
@@ -290,16 +295,22 @@ def _parse_trace(sections: list[tuple[str, str]], finding_ids: list[str],
                     covered.add(fid)
                 gaps.append(detail_text or f"{fid or '追溯条目'} 未查明")
             elif _TRACE_RESOLVED in line:
-                if fid:
+                # 「已查明」必须编号对应真实必修项才充当证据,防止不相关编号冒充已覆盖(U1 评审 F2)
+                if fid and fid in finding_ids:
                     covered.add(fid)
-                evidence.append(detail_text or line)
+                    evidence.append(detail_text or line)
+                elif fid:
+                    gaps.append(f"追溯编号 {fid} 不对应任何必修项")
+                else:
+                    gaps.append(f"追溯条目缺少 F 编号:{line[:40]}")
             else:
                 gaps.append(f"追溯条目无法辨识:{line[:40]}")
         if not evidence and not gaps:
             gaps.append("故障追溯段没有可解析条目")
     if body is None and not finding_ids and mandatory == 0:
         return {"status": "not-triggered", "evidence": [], "gaps": []}
-    if body is None and mandatory > 0 and not finding_ids:
+    if mandatory > 0 and not finding_ids:
+        # 编号缺口与追溯段存在与否无关,否则同一情形随追溯段在场翻转结论(U1 评审 F2)
         gaps.append("必修项未按 F 编号列出,追溯无法关联")
     gaps.extend(f"{fid} 缺追溯说明" for fid in finding_ids if fid not in covered)
     status = "resolved" if evidence and not gaps else "unresolved"
