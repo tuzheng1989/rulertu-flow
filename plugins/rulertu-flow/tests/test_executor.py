@@ -182,11 +182,12 @@ class PreflightTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.worktree = self.root / "wt"
-        self.worktree.mkdir()
+        # 分支校验(F3)要求 worktree 是 HEAD 恰在 task 分支上的真实 git 仓库
+        self.worktree, _ = make_repo(self.root, branch="unit/u6-branch")
         self.task = {
             "host": "zcode",
             "worktree": str(self.worktree),
+            "branch": "unit/u6-branch",
             "allow_files": ["src/app.py"],
             "scoring_commands": ["python -m unittest discover -v"],
             "deps_merged": ["U1", "U2"],
@@ -217,6 +218,20 @@ class PreflightTests(unittest.TestCase):
                 result = codex.preflight({**self.task, **overrides})
                 self.assertFalse(result["ok"])
                 self.assertIn(needle, " ".join(result["errors"]))
+
+    def test_wrong_branch_is_reported(self):
+        """preflight:worktree 分支与 task 不符时报错。"""
+        result = codex.preflight({**self.task, "branch": "unit/elsewhere"})
+        self.assertFalse(result["ok"])
+        self.assertIn("wrong branch", " ".join(result["errors"]))
+
+    def test_non_repository_worktree_is_reported(self):
+        """preflight:非 git 仓库的 worktree 读不到分支时报错。"""
+        plain = self.root / "plain"
+        plain.mkdir()
+        result = codex.preflight({**self.task, "worktree": str(plain)})
+        self.assertFalse(result["ok"])
+        self.assertTrue(any("branch" in item for item in result["errors"]))
 
     def test_all_present_passes(self):
         """preflight:profile 配置与任务五项齐备时通过,缺配置时拒绝。"""
@@ -298,6 +313,27 @@ class VerifyCommitTests(unittest.TestCase):
         self.assertTrue(result["errors"])
         self.assertIsNone(result["commit"])
 
+    def test_non_ascii_in_boundary_filename_passes(self):
+        """verify_commit:边界内中文文件名按可读原文匹配,不误判越界。"""
+        repo, base = make_repo(self.root, branch="unit/u6-verify")
+        write_file(repo, "docs/说明文档.md", "内容\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "docs")
+        result = codex.verify_commit(repo, "unit/u6-verify", base, ["docs/说明文档.md"])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["changed_files"], ["docs/说明文档.md"])
+
+    def test_non_ascii_out_of_boundary_is_rejected_verbatim(self):
+        """verify_commit:越界中文文件名被拒绝且错误信息为可读原文。"""
+        repo, base = make_repo(self.root, branch="unit/u6-verify")
+        write_file(repo, "外部/机密.md", "机密\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-m", "rogue")
+        result = codex.verify_commit(repo, "unit/u6-verify", base, ["docs/说明文档.md"])
+        self.assertFalse(result["ok"])
+        self.assertIn("外部/机密.md", result["changed_files"])
+        self.assertIn("外部/机密.md", " ".join(result["errors"]))
+
 
 class ExecuteTests(ExecutorTestCase):
     def test_execute_success_commits_and_finishes(self):
@@ -360,7 +396,9 @@ class ExecuteTests(ExecutorTestCase):
         launches = []
 
         def counting(argv, *args, **kwargs):
-            launches.append(list(argv))
+            # preflight 的只读 git 检查也走 Popen,只统计 codex 子进程
+            if argv[0] == sys.executable:
+                launches.append(list(argv))
             return real_popen(argv, *args, **kwargs)
 
         with environment(CODEX_HOME=str(self.home), FAKE_MODE="exit3"), mock.patch.object(
@@ -444,6 +482,16 @@ class RepairTests(ExecutorTestCase):
         with self.assertRaises(codex.ExecutorError) as ctx:
             codex.repair(task, run_dir)
         self.assertIn("no session", str(ctx.exception))
+
+    def test_recursion_marker_blocks_repair(self):
+        """repair 递归保护:标记已设置时抛 ExecutorError 且不启动任何进程。"""
+        run_dir = self.make_run()
+        with environment(**{codex.RECURSION_MARKER: "1"}), mock.patch.object(
+                codex.runner.subprocess, "Popen") as popen:
+            with self.assertRaises(codex.ExecutorError) as ctx:
+                codex.repair(self.matching_task(), run_dir)
+        popen.assert_not_called()
+        self.assertIn(codex.RECURSION_MARKER, str(ctx.exception))
 
     def test_repair_refuses_without_session(self):
         """repair 无会话:最近 attempt 无 session_id 时拒绝,不得新开会话顶替。"""

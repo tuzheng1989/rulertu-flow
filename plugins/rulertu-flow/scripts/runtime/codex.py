@@ -54,8 +54,19 @@ def preflight(task: dict, *, codex_home: Path | None = None) -> dict:
     profile = home / f"{binding['profile']}.config.toml"
     if not profile.is_file():
         errors.append(f"codex profile config is missing: {profile}")
-    if not Path(task["worktree"]).is_dir():
+    worktree = Path(task["worktree"])
+    if not worktree.is_dir():
         errors.append(f"worktree directory is missing: {task['worktree']}")
+    else:
+        head = subprocess.run(
+            ["git", "-C", str(worktree), "-c", "core.quotepath=false",
+             "rev-parse", "--abbrev-ref", "HEAD"],
+            capture_output=True, text=True, encoding="utf-8", check=False)
+        if head.returncode != 0:
+            errors.append(f"cannot read worktree branch: {head.stderr.strip()}")
+        elif head.stdout.strip() != task["branch"]:
+            errors.append(f"worktree on wrong branch: expected {task['branch']!r}, "
+                          f"got {head.stdout.strip()!r}")
     for field in _REQUIRED_TASK_LISTS:
         value = task.get(field)
         if not isinstance(value, list) or not value:
@@ -74,8 +85,9 @@ def verify_commit(worktree: Path, branch: str, base_commit: str, allow_files: li
     changed: list[str] = []
 
     def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", *args], cwd=worktree, capture_output=True,
-                              text=True, encoding="utf-8", check=False)
+        # quotepath=false:非 ASCII 文件名保持原文输出,否则八进制转义会误判越界
+        return subprocess.run(["git", "-c", "core.quotepath=false", *args], cwd=worktree,
+                              capture_output=True, text=True, encoding="utf-8", check=False)
 
     head = git("rev-parse", "--abbrev-ref", "HEAD")
     if head.returncode != 0:
@@ -240,6 +252,9 @@ def repair(task: dict, run_dir: Path, *, timeout: float | None = None,
            heartbeat: float | None = None, cli_path: str | None = None,
            bindings: dict | None = None) -> dict:
     """Resume the recorded executor session; the binding comes from the run record."""
+    if os.environ.get(RECURSION_MARKER):
+        raise ExecutorError(
+            f"recursion guard: {RECURSION_MARKER} is already set in this environment")
     record = state.read_run(run_dir)
     manifest = record["manifest"]
     if (manifest.get("role") != "executor"
