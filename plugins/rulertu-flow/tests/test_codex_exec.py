@@ -42,7 +42,7 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("-p", command)
 
     def test_shell_free_cli_resolution(self):
-        with mock.patch.object(codex_exec.shutil, "which", return_value="/usr/bin/codex"):
+        with mock.patch.object(codex_exec.runner.shutil, "which", return_value="/usr/bin/codex"):
             self.assertEqual(codex_exec.resolve_cli("codex", platform_name="posix"), ["/usr/bin/codex"])
         paths = {
             "codex.exe": None,
@@ -50,7 +50,7 @@ class CommandTests(unittest.TestCase):
             "codex.cmd": "C:/npm/codex.cmd",
             "node.exe": "C:/node/node.exe",
         }
-        with mock.patch.object(codex_exec.shutil, "which", side_effect=lambda name: paths.get(name)), mock.patch.object(
+        with mock.patch.object(codex_exec.runner.shutil, "which", side_effect=lambda name: paths.get(name)), mock.patch.object(
             codex_exec.Path, "is_file", return_value=True
         ):
             self.assertEqual(
@@ -95,7 +95,7 @@ class CliTests(unittest.TestCase):
         args = ["codex_exec.py", str(output), "summarize the repository"] + ([session] if session else [])
         with mock.patch.object(codex_exec, "repository_for", return_value=self.root), mock.patch.object(
             codex_exec, "resolve_cli", return_value=["codex"]
-        ), mock.patch.object(codex_exec.subprocess, "Popen", side_effect=fake_process) as runner, contextlib.redirect_stdout(
+        ), mock.patch.object(codex_exec.runner.subprocess, "Popen", side_effect=fake_process) as runner, contextlib.redirect_stdout(
             io.StringIO()
         ) as stdout:
             result = codex_exec.main(args)

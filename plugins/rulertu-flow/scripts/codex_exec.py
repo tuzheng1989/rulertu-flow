@@ -4,59 +4,33 @@ Usage: codex_exec.py <output> <prompt> [session-id]
 """
 from __future__ import annotations
 
-import json
-import math
 import os
-import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 from typing import Sequence
+
+from runtime import runner
 
 EXIT_INPUT, EXIT_PROCESS, EXIT_PROTOCOL = 2, 3, 4
 ACTIVE = "RULERTU_CODEX_ACTIVE"
 
+# Generic primitives live in runtime.runner; re-exported so codex_exec.<name>
+# keeps working for existing callers and tests.
+RunError = runner.RunError
+seconds = runner.seconds
+repository_for = runner.repository_for
+artifact_paths = runner.artifact_paths
+write_log = runner.write_log
+extract_thread_id = runner.extract_thread_id
+wait_with_cleanup = runner.wait_with_cleanup
+run_events = runner.run_events
+resolve_cli = runner.resolve_cli
+
 
 class CodexExecError(Exception):
     """Input or environment problem that maps to exit code 2."""
-
-
-def resolve_cli(name: str, *, platform_name: str | None = None) -> list[str]:
-    """Return a shell-free executable prefix, including npm's Windows wrapper case."""
-    platform_name = platform_name or os.name
-    if platform_name != "nt":
-        executable = shutil.which(name)
-        if executable:
-            return [executable]
-        raise CodexExecError(f"CLI is not installed: {name}")
-    for extension in (".exe", ".com"):
-        executable = shutil.which(f"{name}{extension}")
-        if executable:
-            return [executable]
-    wrapper = shutil.which(f"{name}.cmd")
-    if wrapper and name == "codex":
-        node = shutil.which("node.exe") or shutil.which("node")
-        entrypoint = Path(wrapper).parent / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
-        if node and entrypoint.is_file():
-            return [node, str(entrypoint)]
-    raise CodexExecError(f"no shell-free Windows executable found for: {name}")
-
-
-def repository_for(anchor: Path | None = None) -> Path:
-    """Resolve repo root from the anchor file's directory, or the process cwd when None."""
-    result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
-        cwd=str(anchor.parent) if anchor else None,
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-    )
-    return Path(result.stdout.strip()).resolve()
 
 
 def active_profile() -> str:
@@ -77,74 +51,6 @@ def build_command(prefix: list[str], repo: Path, output: Path, session_id: str |
     return prefix + ["exec", *prof, "-s", "read-only", "-C", str(repo), "--json", "-o", str(output), prompt]
 
 
-def extract_thread_id(events: str) -> str | None:
-    for line in events.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(event, dict) and event.get("type") == "thread.started":
-            value = event.get("thread_id")
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-    return None
-
-
-def artifact_paths(output: Path) -> tuple[Path, Path, Path]:
-    stem = output.with_suffix("")
-    return Path(f"{stem}.events.jsonl"), Path(f"{stem}.stderr.log"), Path(f"{stem}.log")
-
-
-def write_log(log: Path, returncode: int, events: Path, stderr: Path) -> tuple[str, str]:
-    events_text = events.read_text(encoding="utf-8", errors="replace")
-    stderr_text = stderr.read_text(encoding="utf-8", errors="replace")
-    log.write_text(
-        f"exit_code={returncode}\nevents={events.name}\nstderr={stderr.name}\n"
-        f"\n[events]\n{events_text}\n[stderr]\n{stderr_text}",
-        encoding="utf-8",
-    )
-    return events_text, stderr_text
-
-
-def seconds(name: str, default: float) -> float:
-    try:
-        value = float(os.environ.get(name, default))
-    except ValueError:
-        value = 0
-    if not math.isfinite(value) or not 0 < value <= 86400:
-        raise CodexExecError(f"{name} must be in (0, 86400] seconds")
-    return value
-
-
-def wait_for_cli(proc: subprocess.Popen, timeout: float, heartbeat: float) -> int:
-    start = time.monotonic()
-    try:
-        while True:
-            remaining = timeout - (time.monotonic() - start)
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired("codex", timeout)
-            try:
-                return proc.wait(timeout=min(remaining, heartbeat))
-            except subprocess.TimeoutExpired:
-                elapsed = time.monotonic() - start
-                if elapsed < timeout:
-                    print(f"Waiting for Codex ({elapsed:.1f}s elapsed)", file=sys.stderr, flush=True)
-    finally:
-        # The npm launcher can own a second process. Only target this invocation.
-        if proc.poll() is None:
-            try:
-                if os.name == "nt":
-                    subprocess.run(["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
-                                   capture_output=True, timeout=5, check=False)
-                else:
-                    os.killpg(proc.pid, signal.SIGKILL)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
-
-
 def run_codex(
     prefix: list[str],
     repo: Path,
@@ -159,19 +65,14 @@ def run_codex(
     events_path, stderr_path, log_path = artifact_paths(output)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".codex-") as directory:
         candidate = Path(directory) / "answer.md"
-        with events_path.open("w", encoding="utf-8", newline="\n") as events, stderr_path.open(
-            "w", encoding="utf-8", newline="\n"
-        ) as errors:
-            try:
-                with subprocess.Popen(
-                    build_command(prefix, repo, candidate, session_id, prompt),
-                    cwd=repo, stdin=subprocess.DEVNULL, stdout=events, stderr=errors,
-                    env={**os.environ, ACTIVE: "1"}, start_new_session=os.name != "nt",
-                ) as proc:
-                    code = wait_for_cli(proc, timeout, heartbeat)
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                print(f"process failure: {exc}", file=errors)
-                code = -1
+        # The prompt travels as argv (codex contract); stdin stays an empty, closed pipe.
+        code = run_events(
+            build_command(prefix, repo, candidate, session_id, prompt),
+            cwd=repo, stdin_text="",
+            events_path=events_path, stderr_path=stderr_path,
+            timeout=timeout, heartbeat=heartbeat, label="Codex",
+            env={**os.environ, ACTIVE: "1"},
+        )
         events_text, _ = write_log(log_path, code, events_path, stderr_path)
         if code:
             return EXIT_PROCESS
@@ -214,7 +115,7 @@ def main(argv: Sequence[str], *, timeout: float | None = None) -> int:
         output, prompt, session = parse_inputs(list(argv))
         repo = repository_for()
         prefix = resolve_cli("codex")
-    except (OSError, subprocess.SubprocessError, CodexExecError) as exc:
+    except (OSError, subprocess.SubprocessError, CodexExecError, RunError) as exc:
         print(f"input error: {exc}", file=sys.stderr)
         return EXIT_INPUT
     try:
