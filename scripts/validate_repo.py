@@ -102,6 +102,13 @@ def validate() -> list[str]:
     require((PLUGIN / codex_manifest["skills"].removeprefix("./")).is_dir(), "skills path is missing", errors)
 
     require((PLUGIN / "scripts" / "codex_exec.py").is_file(), "shared codex exec layer missing", errors)
+    require((PLUGIN / "scripts" / "agent.py").is_file(), "cross-host agent entry missing", errors)
+    require((PLUGIN / "references" / "bindings.toml").is_file(), "cross-host bindings table missing", errors)
+    for module in ("contracts", "runner", "state", "auditor", "claude", "codex"):
+        require((PLUGIN / "scripts" / "runtime" / f"{module}.py").is_file(),
+                f"runtime module missing: {module}", errors)
+    require((PLUGIN / "skills" / "implement-plan" / "references" / "native-auditor.md").is_file(),
+            "native auditor dispatch reference missing", errors)
 
     hooks_path = PLUGIN / "hooks" / "hooks.json"
     require(hooks_path.is_file(), "hooks.json missing", errors)
@@ -165,6 +172,9 @@ def validate() -> list[str]:
     for subagent in ("subagents:planner", "subagents:executor", "subagents:auditor"):
         require(subagent in implement, f"implement-plan must cite {subagent}", errors)
     require("codex_exec.py" in implement, "implement-plan must route Codex via codex_exec.py", errors)
+    require("agent.py" in implement, "implement-plan must route cross-host dispatch via agent.py", errors)
+    require("跨宿主模式" in implement, "implement-plan cross-host section missing", errors)
+    require("native-auditor.md" in implement, "implement-plan must link native-auditor reference", errors)
     require("../../scripts/read_role.py" in implement and (PLUGIN / "scripts/read_role.py").is_file(),
             "implement-plan role contract reader missing or not linked", errors)
     require("rulertu-flow:executor" not in implement, "implement-plan must not route to rulertu-flow executors", errors)

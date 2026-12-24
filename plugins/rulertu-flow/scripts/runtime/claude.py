@@ -200,7 +200,8 @@ def validate_unit_map(text: str) -> dict:
 
 
 def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
-                heartbeat: float | None = None, cli_path: str | None = None) -> dict:
+                heartbeat: float | None = None, cli_path: str | None = None,
+                on_run_id=None) -> dict:
     """Dispatch one planner attempt end to end; never writes .flow/unit-map.md.
 
     Success returns {"ok", "run_id", "session_id", "units", "unit_map", "valid",
@@ -233,6 +234,8 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
         requested={"profile": binding["profile"], "model": binding["model"],
                    "reasoning": binding["reasoning"]},
     )
+    if on_run_id:
+        on_run_id(run_dir.name)  # 启动前立即向主控暴露 run ID,便于并行跟踪
     attempt = state.start_attempt(run_dir, {"delegation": delegation})
     code = runner.run_events(
         build_command(prefix, model=binding["model"]),

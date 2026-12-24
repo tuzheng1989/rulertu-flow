@@ -56,7 +56,7 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 
 6 个技能：
 
-- `implement-plan`：用 planner/executor/auditor 三个子代理并发实施一份已定稿方案——拆单元图、worktree 并发实施、提交即验证，产出一条集成分支。
+- `implement-plan`：用 planner/executor/auditor 三个子代理并发实施一份已定稿方案——拆单元图、worktree 并发实施、提交即验证，产出一条集成分支；可显式启用跨宿主模式，Planner 走 Claude Code CLI、Executor 走 Codex CLI 按绑定表执行，原生 Auditor 随宿主，委派记录落在 `.flow/runs/` 支持跨会话恢复。
 - `codex-cli`：直接驱动 Codex CLI 的通用指南——非交互执行、会话保持与管理、指定模型与思考档、沙箱分级、profile 与环境诊断；按独立提案、方案评审、变更评审和只读咨询分别准备简报。
 - `commit`：依据实际改动起草或改写提交说明，标题写具体变化，正文按需解释原因与约束。
 - `pr`：依据最终 diff 起草或改写 PR 标题与正文，说明问题、行为变化和实际验证结果。

@@ -1,0 +1,250 @@
+"""U7: agent.py 统一入口接线——doctor 报告、run/prepare/record/status/resume 编排与退出码。"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PLUGIN_SCRIPTS = Path(__file__).parents[1] / "scripts"
+sys.path.insert(0, str(PLUGIN_SCRIPTS))
+
+import agent  # noqa: E402
+from runtime import state  # noqa: E402
+
+# 与 U5 委派模板一致:标题半角冒号、字段全角冒号;U1/U2 依赖无环、文件不重叠
+VALID_UNIT_MAP = """\
+## U1: 基础模块
+- 目标:交付基础模块
+- 文件边界:src/a.py, tests/test_a.py
+- 依赖:无
+- 验收与判分命令:python -m unittest tests.test_a
+- 风险档:普通
+
+## U2: 上层模块
+- 目标:使用基础模块
+- 文件边界:src/b.py
+- 依赖:U1
+- 验收与判分命令:python -m unittest tests.test_b
+- 风险档:高危(跨模块契约)
+"""
+
+# 与 U4 回报格式一致:七个分节齐全、值在分节正文、派发配置行;zcode auditor 绑定模型为 glm-5.4
+PASSED_AUDITOR_REPORT = """\
+## 评审对象
+src/a.py 的单元差异
+## 对比基点
+integration/cross-host-agents
+## 判分复跑
+python -m unittest tests.test_a → 退出码 0
+## 必修
+## 建议
+## 未核实范围
+## 结论:通过
+
+派发配置:模型 glm-5.4 / 推理档 max
+"""
+
+
+class CliTestCase(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name) / "流 水 仓库"
+        self.repo.mkdir()
+        patcher = mock.patch.object(agent.runner, "repository_for", return_value=self.repo)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.stdout = io.StringIO()
+
+    def invoke(self, argv, *, patches=()):
+        self.stdout = io.StringIO()  # 每次调用独立捕获,避免多次 invoke 输出拼接
+        with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(io.StringIO()):
+            with mock.patch.multiple(agent, **patches) if patches else contextlib.suppress():
+                code = agent.main(argv)
+        return code, self.stdout.getvalue()
+
+    def write_task(self, payload: dict) -> str:
+        path = self.repo / "任 务.json"
+        path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        return str(path)
+
+
+class DoctorTests(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        self.stub = self.repo / "fake-cli.py"
+        self.stub.write_text("print('fake-cli 9.9.9')", encoding="utf-8")
+
+    def test_doctor_reports_resolved_cli_version_and_profile(self):
+        empty_home = self.repo / "空 codex home"
+        empty_home.mkdir()
+        with mock.patch.object(agent.runner, "resolve_cli", return_value=[sys.executable, str(self.stub)]), \
+             mock.patch.dict(os.environ, {"CODEX_HOME": str(empty_home)}):
+            code, output = self.invoke(["doctor", "--host", "zcode"])
+        self.assertEqual(code, 0)
+        report = json.loads(output)
+        self.assertEqual(report["host"], "zcode")
+        planner = report["roles"]["planner"]
+        self.assertEqual((planner["kind"], planner["cli"], planner["model"]), ("external", "claude", "opus"))
+        self.assertEqual(planner["resolved"]["version"], "9.9.9")
+        self.assertEqual(planner["resolved"]["source"], "npm-wrapper")
+        self.assertIsNone(report["contract_version"])  # 源码布局无缓存版本号
+        self.assertIn("contract_version", report)
+        executor = report["roles"]["executor"]
+        self.assertEqual((executor["profile"]["exists"], executor["model"]),
+                         (False, "glm-5.3-flash"))
+        auditor = report["roles"]["auditor"]
+        self.assertEqual((auditor["kind"], auditor["model"], auditor["cli"]),
+                         ("native", "glm-5.4", None))
+        self.assertTrue(all(entry["contract"]["ok"] for entry in report["roles"].values()))
+
+    def test_doctor_refuses_unknown_host_before_any_probe(self):
+        with self.assertRaises(SystemExit):
+            agent.main(["doctor", "--host", "cursor"])
+
+
+class RunWiringTests(CliTestCase):
+    def test_run_planner_passes_task_and_flow_root_and_maps_exit_code(self):
+        task_path = self.write_task({"workflow_id": "w1", "host": "zcode", "repo": "R",
+                                     "plan_text": "方案", "decisions": "取舍"})
+        with mock.patch.object(agent.claude, "run_planner",
+                               return_value={"ok": True, "run_id": "planner-unit-map-x"}) as dispatch:
+            code, _ = self.invoke(["run", "planner", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 0)
+        self.assertEqual(dispatch.call_args.kwargs["flow_root"], self.repo / ".flow")
+        self.assertEqual(dispatch.call_args.args[0]["plan_text"], "方案")
+
+    def test_run_failure_maps_to_exit_one_and_host_conflict_refuses(self):
+        task_path = self.write_task({"workflow_id": "w1", "host": "zcode", "repo": "R",
+                                     "plan_text": "方案", "decisions": "取舍"})
+        with mock.patch.object(agent.claude, "run_planner", return_value={"ok": False, "errors": ["x"]}):
+            code, _ = self.invoke(["run", "planner", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 1)
+        code, _ = self.invoke(["run", "planner", "--host", "claude-code", "--task", task_path])
+        self.assertEqual(code, 2)
+
+    def test_run_refuses_missing_required_keys_without_dispatch(self):
+        task_path = self.write_task({"workflow_id": "w1", "host": "zcode"})
+        with mock.patch.object(agent.codex, "execute") as execute:
+            code, _ = self.invoke(["run", "executor", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 2)
+        execute.assert_not_called()
+
+
+class PlannerE2ETests(CliTestCase):
+    def test_run_planner_prints_run_id_before_dispatch_and_returns_map(self):
+        stub = self.repo / "claude-stub.py"
+        stub.write_text(
+            "import json, sys\n"
+            "text = sys.stdin.buffer.read().decode('utf-8')\n"
+            "assert '单元图撰写者' in text and '定稿方案正文' in text, 'delegation missing on stdin'\n"
+            f"print(json.dumps({{'result': {VALID_UNIT_MAP!r}, 'session_id': 'sess-p1'}}))\n",
+            encoding="utf-8")
+        task_path = self.write_task({"workflow_id": "w1", "host": "zcode", "repo": str(self.repo),
+                                     "plan_text": "定稿方案正文", "decisions": "取舍甲"})
+        with mock.patch.object(agent.claude.runner, "resolve_cli",
+                               return_value=[sys.executable, str(stub)]):
+            code, output = self.invoke(["run", "planner", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 0, output)
+        first_line, _, rest = output.partition("\n")
+        self.assertRegex(first_line, r"^RUN_ID=planner-unit-map-\S+$")
+        result = json.loads(rest)
+        self.assertEqual((result["ok"], result["valid"], result["session_id"]), (True, True, "sess-p1"))
+        self.assertEqual([unit["id"] for unit in result["units"]], ["U1", "U2"])
+        self.assertIn("## U1", result["unit_map"])
+        self.assertFalse((self.repo / ".flow" / "unit-map.md").exists())
+
+
+class AuditorFlowTests(CliTestCase):
+    def prepare(self) -> str:
+        task_path = self.write_task({
+            "workflow_id": "w1", "unit_id": "U1", "target": "src/a.py 的单元差异",
+            "base": "integration/cross-host-agents",
+            "questions": ["差异是否越界", "判分是否可靠"],
+            "scoring_commands": ["python -m unittest tests.test_a"],
+        })
+        code, output = self.invoke(["prepare", "auditor", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 0, output)
+        _, _, after = output.partition("RUN_ID=")
+        run_id = after.split()[0]
+        return run_id
+
+    def test_prepare_writes_delegation_and_status_starts_awaiting(self):
+        run_id = self.prepare()
+        run_dir = self.repo / ".flow" / "runs" / run_id
+        task = json.loads((run_dir / "attempts" / "1" / "task.json").read_text(encoding="utf-8"))
+        self.assertIn("# Auditor", task["delegation"])
+        self.assertIn("glm-5.4", task["delegation"])
+        self.assertEqual(task["header"]["target"], "src/a.py 的单元差异")
+        self.assertEqual(self.invoke(["status", "--run-id", run_id])[0], 0)
+        status = json.loads(self.invoke(["status", "--run-id", run_id])[1])
+        self.assertEqual((status["status"]["state"], status["status"]["attempt"]), ("running", 1))
+        self.assertTrue(status["needs_verification"])
+
+    def test_record_passed_report_closes_run_and_returns_verdict(self):
+        run_id = self.prepare()
+        report = self.repo / "评 审回报.md"
+        report.write_text(PASSED_AUDITOR_REPORT, encoding="utf-8")
+        code, output = self.invoke(["record", "auditor", "--run-id", run_id,
+                                    "--result", str(report), "--evidence", "interface-evidence"])
+        self.assertEqual(code, 0, output)
+        verdict = json.loads(output)
+        self.assertEqual((verdict["verdict"], verdict["model_status"]), ("passed", "confirmed"))
+        status = json.loads(self.invoke(["status", "--run-id", run_id])[1])
+        self.assertEqual((status["status"]["state"], status["status"]["deliverable"]),
+                         ("finished", "valid"))
+
+    def test_record_without_dispatch_evidence_is_blocked_and_marks_failed(self):
+        run_id = self.prepare()
+        report = self.repo / "回 报.md"
+        report.write_text(PASSED_AUDITOR_REPORT, encoding="utf-8")
+        code, output = self.invoke(["record", "auditor", "--run-id", run_id, "--result", str(report)])
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output)["verdict"], "blocked")
+        status = json.loads(self.invoke(["status", "--run-id", run_id])[1])
+        self.assertEqual((status["status"]["state"], status["status"]["deliverable"]),
+                         ("failed", "invalid"))
+
+    def test_record_refuses_non_auditor_run_and_unknown_run_id(self):
+        with self.subTest(case="unknown run id"):
+            self.assertEqual(self.invoke(["record", "auditor", "--run-id", "no-such-run",
+                                          "--result", "x.md"])[0], 2)
+        with self.subTest(case="non auditor run"):
+            executor_run = state.create_run(
+                self.repo / ".flow", workflow_id="w1", host="zcode", role="executor",
+                unit_id="U9", repo="r", worktree="w", branch="b", base_commit="c", base_branch="m",
+                requested={"profile": "glm", "model": "m", "reasoning": "max"})
+            self.assertEqual(self.invoke(["record", "auditor", "--run-id", executor_run.name,
+                                          "--result", "x.md"])[0], 2)
+
+
+class ResumeWiringTests(CliTestCase):
+    def test_resume_passes_task_and_run_dir_and_maps_exit_code(self):
+        task_path = self.write_task({"unit_id": "U6", "worktree": "w", "branch": "unit/U6"})
+        run_dir = self.repo / ".flow" / "runs" / "executor-U6-x"
+        run_dir.mkdir(parents=True)
+        with mock.patch.object(agent.codex, "repair",
+                               return_value={"ok": True, "commit": "abc"}) as repair:
+            code, _ = self.invoke(["resume", "--run-id", "executor-U6-x", "--task", task_path])
+        self.assertEqual(code, 0)
+        self.assertEqual(repair.call_args.args[1], run_dir)
+        with mock.patch.object(agent.codex, "repair", return_value={"ok": False, "errors": ["e"]}):
+            code, _ = self.invoke(["resume", "--run-id", "executor-U6-x", "--task", task_path])
+        self.assertEqual(code, 1)
+
+    def test_resume_refuses_unknown_run_id_without_calling_repair(self):
+        task_path = self.write_task({"unit_id": "U6", "worktree": "w", "branch": "unit/U6"})
+        with mock.patch.object(agent.codex, "repair") as repair:
+            code, _ = self.invoke(["resume", "--run-id", "missing-run", "--task", task_path])
+        self.assertEqual(code, 2)
+        repair.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
