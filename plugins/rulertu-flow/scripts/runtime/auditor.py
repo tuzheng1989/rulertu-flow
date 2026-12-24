@@ -24,6 +24,8 @@ _REASON_MODEL_CONFLICT = "实际配置与指定冲突"
 
 _EXIT_CODE = re.compile(r"退出码\D*?(\d+)")
 _CLAIMED_MODEL = re.compile(r"模型[:：\s]*([^\s/]+)")
+_HEAD_COLONS = (":", chr(0xFF1A))  # 半角冒号与全角冒号(U+FF1A),显式构造防止转写退化
+_MANDATORY_PLACEHOLDERS = ("无", "None")  # 防御中文习惯占位写法
 
 
 class AuditorError(ValueError):
@@ -66,14 +68,17 @@ def prepare_delegation(binding: dict, header: dict) -> str:
         f"- 判分命令(在 {header['cwd']} 运行,以退出码为结论):",
         commands,
         f"- 派发配置:模型 {binding['model']} / 推理档 {reasoning}",
-        "- 回报格式(硬要求,缺段视为未完成):回报必须包含以下分节:",
-        "  ## 评审对象",
-        "  ## 对比基点",
-        "  ## 判分复跑",
-        "  ## 必修",
-        "  ## 建议",
-        "  ## 未核实范围",
-        "  ## 结论:通过 或 结论:未完成",
+        "- 回报格式(硬要求,缺段视为未完成):分节标题行顶格不缩进,回报必须包含以下分节:",
+        "## 评审对象",
+        "## 对比基点",
+        "## 判分复跑",
+        "## 必修",
+        "## 建议",
+        "## 未核实范围",
+        "## 结论:通过 或 结论:未完成",
+        "- 判分复跑段中每条判分命令后必须写明 `退出码 <数字>`;",
+        "- 无必修项时必修段留空,不要写『无』;",
+        "- 回报必须包含一行 `派发配置:模型 <实际模型>`。",
     ]
     return "\n".join(lines) + "\n"
 
@@ -95,16 +100,20 @@ def _split_sections(report_text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def _title_is(title: str, name: str) -> bool:
+    return title == name or any(title.startswith(f"{name}{colon}") for colon in _HEAD_COLONS)
+
+
 def _find_section(sections: list[tuple[str, str]], name: str) -> str | None:
     for title, body in sections:
-        if title == name or title.startswith(f"{name}:") or title.startswith(f"{name}:"):
+        if _title_is(title, name):
             return body
     return None
 
 
 def _section_title(sections: list[tuple[str, str]], name: str) -> str | None:
     for title, _body in sections:
-        if title == name or title.startswith(f"{name}:") or title.startswith(f"{name}:"):
+        if _title_is(title, name):
             return title
     return None
 
@@ -124,7 +133,8 @@ def _mandatory_findings(sections: list[tuple[str, str]]) -> int:
     body = _find_section(sections, "必修")
     if body is None:
         return 0
-    return sum(1 for line in body.splitlines() if line.strip())
+    lines = [line.strip() for line in body.splitlines()]
+    return sum(1 for line in lines if line and line not in _MANDATORY_PLACEHOLDERS)
 
 
 def _claimed_model(report_text: str) -> str | None:
@@ -163,12 +173,12 @@ def record_result(binding: dict, header: dict, report_text: str, dispatch_eviden
         return _blocked([_REASON_MISMATCH])
 
     rerun_body = _find_section(sections, "判分复跑") or ""
-    exit_match = _EXIT_CODE.search(rerun_body)
-    if exit_match is None:
+    # 多条判分命令时每条都写退出码;任一非零即判分未通过
+    exit_codes = [int(match.group(1)) for match in _EXIT_CODE.finditer(rerun_body)]
+    if not exit_codes:
         return _blocked(["判分复跑缺少退出码数字"])
-    exit_code = int(exit_match.group(1))
     conclusion = _concluded(_section_title(sections, "结论"))
-    if exit_code != 0 and conclusion == "通过":
+    if conclusion == "通过" and any(code != 0 for code in exit_codes):
         return _blocked([_REASON_EXIT_CONFLICT])
     if conclusion is None:
         return _blocked(["结论行无法辨识(需写 结论:通过 或 结论:未完成)"])

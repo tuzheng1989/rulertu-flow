@@ -19,13 +19,13 @@ Python 不派发、不启动进程、不写文件,**不能凭本地配置(bindin
 2. 组装委派:委派文本 = `prepare_delegation(binding, header)` 输出全文;
 3. 派发:主控用 **Agent 工具(general-purpose)** 创建独立子会话,把委派文本整体作为任务描述传入;
 4. 回收:子会话完成回报后,主控把回报原文写入 result 文件,执行
-   `agent.py record auditor --run-id <id> --result <file>` 核对。
+   `agent.py record auditor --run-id <id> --result <file>` 核对(该入口由接入单元提供;脚本不可用时按下文规则人工核对)。
 
 ### Claude Code 主控
 
 1. 绑定与委派组装同上(host 传 `claude-code`);
 2. 派发:主控用 **Task 工具(general-purpose)** 创建独立子会话,传入委派文本;
-3. 回收:同 ZCode,回报原文写文件后经 `agent.py record auditor --run-id <id> --result <file>` 核对。
+3. 回收:同 ZCode,回报原文写文件后经 `agent.py record auditor --run-id <id> --result <file>` 核对(该入口由接入单元提供;脚本不可用时按下文规则人工核对)。
 
 ### Codex 主控
 
@@ -54,11 +54,11 @@ Python 不派发、不启动进程、不写文件,**不能凭本地配置(bindin
 ## 回收与 record 入口
 
 1. 子会话回报**原文**(不删节、不改写)由主控写入 result 文件;
-2. 执行 `agent.py record auditor --run-id <id> --result <file>`,内部调用 `record_result` 核对;
+2. 执行 `agent.py record auditor --run-id <id> --result <file>`,内部调用 `record_result` 核对(该入口由接入单元提供;宿主环境中脚本不可用时,主控按 `record_result` 同规则人工核对);
 3. `record_result` 只认报告文本本身:分节完整性、对象 / 基点一致性、判分复跑退出码、结论与必修段、派发配置声明;
 4. **主控不得代签独立评审**:不得自行撰写或补写报告冒充子会话回报,不得在无独立会话时填写 `interface-evidence`。
 
-回报格式硬要求(委派头已声明,缺段视为未完成):`## 评审对象`、`## 对比基点`、`## 判分复跑`、`## 必修`、`## 建议`、`## 未核实范围`、`## 结论:通过 或 ## 结论:未完成`。判分复跑段必须写明 `退出码 <数字>`;派发配置行写 `- 派发配置:模型 <实际模型> / 推理档 <实际推理档>`。必修段无必修项时留空,不要写"无"等占位文字。
+回报格式硬要求(委派头已声明,缺段视为未完成):分节标题行**顶格不缩进**,回报必须包含 `## 评审对象`、`## 对比基点`、`## 判分复跑`、`## 必修`、`## 建议`、`## 未核实范围`、`## 结论:通过 或 ## 结论:未完成`。判分复跑段中**每条判分命令后**必须写明 `退出码 <数字>`(多条判分命令逐条写,任一非零即判分未通过);回报必须包含一行 `派发配置:模型 <实际模型>`;无必修项时必修段留空,不要写『无』等占位文字。
 
 ## 与既有只读 codex_exec 评审路径的关系
 

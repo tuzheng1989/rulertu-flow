@@ -25,18 +25,23 @@ HEADER = {
     "scoring_commands": ["python -m unittest discover -s plugins/rulertu-flow/tests -v"],
 }
 
+# 全角冒号显式构造,防止源码转写退化成半角(0x3A)造成假阴性
+FULLWIDTH_COLON = chr(0xFF1A)
+
 
 def make_report(*, target=None, base=None, exit_code="0", conclusion="通过",
                 mandatory="", model_line="- 派发配置:模型 glm-5.4 / 推理档 max",
-                drop=None) -> str:
+                drop=None, rerun=None) -> str:
     """Build a realistic Chinese sectioned auditor report; overrides mutate one copy."""
     target = HEADER["target"] if target is None else target
     base = HEADER["base"] if base is None else base
+    if rerun is None:
+        rerun = ("python -m unittest discover -s plugins/rulertu-flow/tests -v\n"
+                 f"退出码 {exit_code}\n{model_line}").strip()
     bodies = {
         "评审对象": target,
         "对比基点": base,
-        "判分复跑": "python -m unittest discover -s plugins/rulertu-flow/tests -v\n"
-                   f"退出码 {exit_code}\n{model_line}".strip(),
+        "判分复跑": rerun,
         "必修": mandatory,
         "建议": "补充边界用例覆盖回报解析。",
         "未核实范围": "宿主端实际派发行为未在本会话验证。",
@@ -80,8 +85,13 @@ class PrepareDelegationTests(unittest.TestCase):
     def test_return_format_sections_are_required_in_delegation(self):
         text = auditor.prepare_delegation(BINDING, HEADER)
         for section in ("评审对象", "对比基点", "判分复跑", "必修", "建议", "未核实范围"):
-            self.assertIn(f"  ## {section}", text)
-        self.assertIn("  ## 结论:通过 或 结论:未完成", text)
+            self.assertIn(f"\n## {section}\n", text)
+        self.assertIn("\n## 结论:通过 或 结论:未完成\n", text)
+        self.assertIn("分节标题行顶格不缩进", text)
+        self.assertIn("每条判分命令后必须写明", text)
+        self.assertIn("退出码 <数字>", text)
+        self.assertIn("无必修项时必修段留空,不要写『无』", text)
+        self.assertIn("派发配置:模型 <实际模型>", text)
 
     def test_incomplete_header_is_refused(self):
         cases = {
@@ -150,6 +160,15 @@ class RecordResultTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "blocked")
         self.assertIn("判分未通过却宣称通过", result["reasons"][0])
 
+    def test_nonzero_exit_in_later_command_of_several_is_blocked(self):
+        rerun = ("python -m unittest discover -s plugins/rulertu-flow/tests -p test_a.py -v\n退出码 0\n"
+                 "python -m unittest discover -s plugins/rulertu-flow/tests -p test_b.py -v\n退出码 3\n"
+                 "- 派发配置:模型 glm-5.4 / 推理档 max")
+        result = auditor.record_result(
+            BINDING, HEADER, make_report(rerun=rerun), "interface-evidence")
+        self.assertEqual(result["verdict"], "blocked")
+        self.assertIn("判分未通过却宣称通过", result["reasons"][0])
+
     def test_missing_exit_code_digit_is_blocked(self):
         report = make_report().replace("退出码 0\n", "")
         result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
@@ -193,6 +212,23 @@ class RecordResultTests(unittest.TestCase):
         self.assertEqual(result, {"verdict": "findings", "reasons": [],
                                   "model_status": "confirmed", "model_observed": "glm-5.4",
                                   "mandatory_findings": 2})
+
+    def test_placeholder_only_mandatory_section_counts_as_empty(self):
+        for placeholder in ("无", "None"):
+            with self.subTest(placeholder=placeholder):
+                result = auditor.record_result(
+                    BINDING, HEADER, make_report(mandatory=placeholder), "interface-evidence")
+                self.assertEqual(result["verdict"], "passed")
+                self.assertEqual(result["mandatory_findings"], 0)
+
+    def test_fullwidth_colon_headings_are_parsed(self):
+        report = make_report().replace("## 结论:通过", f"## 结论{FULLWIDTH_COLON}通过")
+        report = report.replace("## 评审对象", f"## 评审对象{FULLWIDTH_COLON}{HEADER['target']}", 1)
+        self.assertIn(f"结论{FULLWIDTH_COLON}通过", report)
+        self.assertIn(f"评审对象{FULLWIDTH_COLON}", report)
+        result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+        self.assertEqual(result["verdict"], "passed")
+        self.assertEqual(result["model_status"], "confirmed")
 
     def test_unknown_evidence_level_is_refused(self):
         for level in ("", "verbal", "Interface-Evidence", None):
