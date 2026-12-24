@@ -177,7 +177,7 @@ def _finish(*, run_dir: Path, attempt: Path, task: dict, code: int,
 
 def execute(task: dict, *, flow_root: Path, timeout: float | None = None,
             heartbeat: float | None = None, cli_path: str | None = None,
-            bindings: dict | None = None) -> dict:
+            bindings: dict | None = None, on_run_id=None) -> dict:
     """Dispatch one unit to a fresh Codex session and verify its commit; no retry on failure."""
     if os.environ.get(RECURSION_MARKER):
         raise ExecutorError(
@@ -194,6 +194,8 @@ def execute(task: dict, *, flow_root: Path, timeout: float | None = None,
         requested={"profile": binding["profile"], "model": binding["model"],
                    "reasoning": binding["reasoning"]},
     )
+    if on_run_id:
+        on_run_id(run_dir.name)  # 启动前立即向主控暴露 run ID,便于并行跟踪
     attempt = state.start_attempt(run_dir, {"task": dict(task), "delegation": delegation})
     prefix = runner.resolve_cli(binding["cli"], explicit=cli_path)
     argv = build_first_command(prefix, binding, task["worktree"], attempt / "report.md")
