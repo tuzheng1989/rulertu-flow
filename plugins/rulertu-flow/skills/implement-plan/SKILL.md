@@ -23,6 +23,27 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 - 本地没有 subagents 契约、选定版本缺文件、内容为空或读取失败时，停止该角色派发，报告角色及错误路径，提示检查同一市场的 subagents 安装。不得改用旧版本、其他项目的副本或空提示词。
 - 三个封装都不钉模型，继承会话模型与推理档；契约不可用时阻断并报告，不降级为无契约派发。
 
+显式启用跨宿主模式时，三角色改按下方「跨宿主模式」派发；未启用时以上按名派发行为不变。
+
+## 跨宿主模式（显式启用）
+
+用户明确要求跨宿主模式时才进入本节，三角色按插件绑定表（`references/bindings.toml`）派发，以下规则优先于按名派发与通用子代理回退。宿主指启动本次工作流的主会话，委派时显式传入 `zcode`、`claude-code` 或 `codex`。角色绑定：Planner 统一 Claude Code CLI `opus`；Executor 统一 Codex CLI `glm` / `glm-5.3-flash` / `max`；Auditor 为宿主原生独立会话（ZCode `glm-5.4/max`、Claude Code `opus` 不指定推理档、Codex `gpt-6.3-astra/high`），不建设 ZCode CLI 适配器。
+
+入口为插件级脚本 `agent.py`（相对本 SKILL.md `../../scripts/agent.py`），命令以仓库根为工作目录，Windows 用 `python`、POSIX 用 `python3`：
+
+| 角色 | 命令 | 要点 |
+|---|---|---|
+| Planner | `run planner --host <宿主> --task <任务文件>` | 任务文件含 `workflow_id`、`plan_text`（定稿方案）、`decisions`（已裁决取舍）、`repo`。stdout 先打印 `RUN_ID` 再等待结束输出 JSON 摘要。主控校验候选单元图（五项、依赖无环、并行边界不重叠）后自行原子写入 `.flow/unit-map.md`；无效结果不得覆盖旧图，拆解错误退回 Planner 修订 |
+| Executor | `run executor --host <宿主> --task <任务文件>` | 每单元一个任务文件（单元五项 + `worktree/branch/base_commit/base_branch/allow_files/deps_merged`）。并行由主控同时启动多条命令（上限 3），首次与返修参数一致，提交经 Git 核实（分支归属、相对基点差异、越界拒绝），进程失败不自动重做 |
+| Auditor（原生） | `prepare auditor --host <宿主> --task <任务文件>`，宿主派发原生子会话后 `record auditor --run-id <id> --result <回报文件> --evidence <none\|text-only\|interface-evidence>` | Python 只准备委派与收取回报，不宣称已创建原生子代理。委派全文在 run 目录 `attempts/1/task.json` 的 `delegation` 字段；派发步骤与证据分层宣称规则见 [native-auditor](references/native-auditor.md) |
+| 状态与恢复 | `status --run-id <id>`；`resume --run-id <id> --task <任务文件>` | `status` 只读查询并列出需核对的现场；`resume` 仅续接原 Executor（同一单元、分支、worktree、会话），拒绝用调用参数覆盖原绑定。返修上限仍按检查预算表 |
+
+- 退出码：`0` 成功；`1` 记录在案的失败（回报被拒、verify 不通过）；`2` 输入或配置拒绝（缺契约/profile、未知宿主、委派校验不通过）——不静默降级，逐项报告。
+- 开工前可用 `doctor --host <宿主>` 列出实际 CLI 路径、版本、来源、profile 与契约可用性；账号可用性与真实提交能力仍以首次调用为冒烟。
+- 每次委派的 run 记录落在 `.flow/runs/<run_id>/`（manifest/status/attempts），同一方案由 `workflow_id` 关联。跨会话恢复以未关闭的单元票为入口：用 `status` 判定仍在执行、已提交待验、已合并待验、可返修或现场冲突，不静默改派已有任务；更换宿主导致原生评审无法履行时报告缺口，由用户决定。
+- 模型组合属待验证选择，实测后可调整绑定表；缺字段时绑定表加载即拒绝，不得手工绕过。
+- 原生 Auditor 负责高危单元合并前评审与收尾测试真实性检查；开工前的单元图评审与收尾可用性终审仍走只读 `codex_exec.py`（分别用方案评审与变更评审简报，各自新开会话），不复用 Executor 的写权限或会话，主控不代签独立评审。
+
 ## 检查预算
 
 | 时机 | 检查 | 谁做 |
