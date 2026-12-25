@@ -86,6 +86,67 @@ def _print_run_id(run_id: str) -> None:
     print(f"RUN_ID={run_id}", flush=True)
 
 
+def _brief_payload(result: dict, role: str) -> dict:
+    """--brief 模式(brief-reports U3):只筛选要回传的字段;错误与阻塞项不截断。
+
+    完整产物留在 run 记录与尝试目录,主会话按需展开;错误列表原样回传,不做截断。
+    """
+    if role == "planner":
+        return {"ok": result.get("ok"), "run_id": result.get("run_id"),
+                "valid": result.get("valid"), "unit_count": result.get("unit_count"),
+                "candidate_path": result.get("candidate_path"),
+                "errors": result.get("errors", [])}
+    return {"ok": result.get("ok"), "run_id": result.get("run_id"),
+            "commit": result.get("commit"), "brief": result.get("brief"),
+            "errors": result.get("errors", [])}
+
+
+def _parse_evidence_ref(value: str) -> tuple[str, int]:
+    """解析执行证据引用 RUN_ID:ATTEMPT;不接受路径形态,缺 attempt 即拒绝。"""
+    run_id, separator, attempt_text = value.partition(":")
+    run_id, attempt_text = run_id.strip(), attempt_text.strip()
+    if not separator or not run_id or not attempt_text.isdigit():
+        raise InputError(f"--executor-evidence must be RUN_ID:ATTEMPT, got {value!r}")
+    if any(token in run_id for token in ("/", "\\", "..")):
+        raise InputError(f"--executor-evidence run id must be a plain run id, got {run_id!r}")
+    return run_id, int(attempt_text)
+
+
+def _resolve_executor_evidence(flow_root: Path, task: dict, reference: str | None) -> dict | None:
+    """定位并核对执行证据引用:工作流、单元与对应提交,缺可信关联即拒绝。
+
+    拒绝回退到最新尝试:引用的 attempt 没有已落盘 result.json 就按缺口报告,
+    不自动改用更新的尝试顶替。
+    """
+    if not reference:
+        return None
+    ref_run_id, ref_attempt = _parse_evidence_ref(reference)
+    ref_run_dir = _run_dir(ref_run_id)  # 未知 run id → InputError
+    manifest = state.read_run(ref_run_dir)["manifest"]
+    if manifest["role"] != "executor":
+        raise InputError(f"evidence run {ref_run_id} is not an executor run")
+    if manifest.get("workflow_id") != task["workflow_id"]:
+        raise InputError(f"evidence run {ref_run_id} belongs to another workflow")
+    unit_id = task.get("unit_id")
+    if not unit_id:
+        raise InputError("task unit_id is required when --executor-evidence is given")
+    if manifest.get("unit_id") != unit_id:
+        raise InputError(f"evidence run {ref_run_id} belongs to another unit")
+    attempt_dir = ref_run_dir / "attempts" / str(ref_attempt)
+    if not attempt_dir.is_dir() or not (attempt_dir / "result.json").is_file():
+        raise InputError(
+            f"evidence attempt {ref_attempt} of {ref_run_id} has no recorded result; "
+            "refusing to fall back to a later attempt")
+    result_data = json.loads((attempt_dir / "result.json").read_text(encoding="utf-8-sig"))
+    commit = result_data.get("commit") if isinstance(result_data, dict) else None
+    expected = task.get("expected_commit")
+    if expected and commit != expected:
+        raise InputError(f"evidence attempt {ref_attempt} commit {commit!r} "
+                         f"does not match expected {expected!r}")
+    return {"run_id": ref_run_id, "attempt": ref_attempt, "commit": commit,
+            "result_path": str(attempt_dir / "result.json")}
+
+
 def _profile_status(profile: str) -> dict:
     home = Path(os.environ.get("CODEX_HOME", "~/.codex")).expanduser()
     path = home / f"{profile}.config.toml"
@@ -153,7 +214,7 @@ def cmd_run(args) -> int:
                         "branch", "base_commit", "base_branch"))
         _align_host(task, args.host)
         result = codex.execute(task, flow_root=_flow_root(), on_run_id=_print_run_id)
-    emit(result)
+    emit(_brief_payload(result, args.role) if args.brief else result)
     return EXIT_OK if result.get("ok") else EXIT_FAILED
 
 
@@ -162,8 +223,9 @@ def cmd_prepare(args) -> int:
     _require(task, ("workflow_id", "target", "base", "questions", "scoring_commands"))
     if not isinstance(task["questions"], list) or not isinstance(task["scoring_commands"], list):
         raise InputError("questions and scoring_commands must be lists")
-    binding = _binding(args.host, "auditor")
     root = _repo_root()
+    evidence = _resolve_executor_evidence(_flow_root(), task, args.executor_evidence)
+    binding = _binding(args.host, "auditor")
     run_dir = state.create_run(
         _flow_root(), workflow_id=task["workflow_id"], host=args.host, role="auditor",
         unit_id=task.get("unit_id", "review"),
@@ -176,11 +238,15 @@ def cmd_prepare(args) -> int:
               "scoring_commands": task["scoring_commands"],
               "cwd": task.get("cwd") or str(root)}
     delegation = auditor.prepare_delegation(binding, header)
-    state.start_attempt(run_dir, {"header": header, "delegation": delegation})
-    _print_run_id(run_dir.name)
-    emit({"run_id": run_dir.name, "status": "awaiting-native-dispatch",
-          "delegation_path": str(run_dir / "attempts" / "1" / "task.json"),
-          "model": binding["model"], "reasoning": binding["reasoning"]})
+    state.start_attempt(run_dir, {"header": header, "delegation": delegation,
+                                  "executor_evidence": evidence})
+    _print_run_id(run_id=run_dir.name)
+    payload = {"run_id": run_dir.name, "status": "awaiting-native-dispatch",
+               "delegation_path": str(run_dir / "attempts" / "1" / "task.json"),
+               "model": binding["model"], "reasoning": binding["reasoning"]}
+    if evidence:  # 非 Executor 评审不提供引用时保持原输出形态,不新增恒空键
+        payload["executor_evidence"] = evidence
+    emit(payload)
     return EXIT_OK
 
 
@@ -196,12 +262,20 @@ def cmd_record(args) -> int:
     except OSError as exc:
         raise InputError(f"cannot read result file: {exc}") from exc
     binding = _binding(record["manifest"]["host"], "auditor")
+    # 回报原文转存尝试目录(唯一一份原文);计量写盘不随 emit 回传,避免统计再次进上下文
+    report_path = attempt_dir / "report.md"
+    state.atomic_write(report_path, report)
     verdict = auditor.record_result(binding, header, report, args.evidence)
     accepted = verdict["verdict"] in ("passed", "findings")
     state.finish_attempt(run_dir, state="finished" if accepted else "failed",
                          process_exit=0, deliverable="valid" if accepted else "invalid",
                          result_data=verdict)
-    emit(verdict)
+    metrics_path = attempt_dir / "metrics.json"
+    state.atomic_write(metrics_path, json.dumps({
+        "report_chars": len(report), "report_path": str(report_path),
+        "note": "原生报告单独计量,record 打印的短结果不等同主会话收到的全部内容",
+    }, ensure_ascii=False))
+    emit({**verdict, "metrics_path": str(metrics_path)})
     return EXIT_OK if accepted else EXIT_FAILED
 
 
@@ -218,7 +292,7 @@ def cmd_resume(args) -> int:
     _require(task, ("unit_id", "worktree", "branch"))
     run_dir = _run_dir(args.run_id)
     result = codex.repair(task, run_dir)
-    emit(result)
+    emit(_brief_payload(result, "executor") if args.brief else result)
     return EXIT_OK if result.get("ok") else EXIT_FAILED
 
 
@@ -233,11 +307,16 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("role", choices=("planner", "executor"))
     run.add_argument("--host", required=True, choices=contracts.HOSTS)
     run.add_argument("--task", required=True)
+    run.add_argument("--brief", action="store_true",
+                     help="return only the fields the host session needs; errors stay intact")
 
     prepare = sub.add_parser("prepare", help="prepare one native auditor delegation")
     prepare.add_argument("role", choices=("auditor",))
     prepare.add_argument("--host", required=True, choices=contracts.HOSTS)
     prepare.add_argument("--task", required=True)
+    prepare.add_argument("--executor-evidence", dest="executor_evidence", default=None,
+                         metavar="RUN_ID:ATTEMPT",
+                         help="optional executor run/attempt reference to verify against")
 
     record = sub.add_parser("record", help="record one native auditor report")
     record.add_argument("role", choices=("auditor",))
@@ -251,6 +330,8 @@ def build_parser() -> argparse.ArgumentParser:
     resume = sub.add_parser("resume", help="resume the original executor for one repair")
     resume.add_argument("--run-id", required=True, dest="run_id")
     resume.add_argument("--task", required=True)
+    resume.add_argument("--brief", action="store_true",
+                        help="return only the fields the host session needs; errors stay intact")
     return parser
 
 
