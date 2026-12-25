@@ -112,7 +112,7 @@ def _parse_evidence_ref(value: str) -> tuple[str, int]:
     return run_id, int(attempt_text)
 
 
-def _resolve_executor_evidence(flow_root: Path, task: dict, reference: str | None) -> dict | None:
+def _resolve_executor_evidence(task: dict, reference: str | None) -> dict | None:
     """定位并核对执行证据引用:工作流、单元与对应提交,缺可信关联即拒绝。
 
     拒绝回退到最新尝试:引用的 attempt 没有已落盘 result.json 就按缺口报告,
@@ -224,7 +224,7 @@ def cmd_prepare(args) -> int:
     if not isinstance(task["questions"], list) or not isinstance(task["scoring_commands"], list):
         raise InputError("questions and scoring_commands must be lists")
     root = _repo_root()
-    evidence = _resolve_executor_evidence(_flow_root(), task, args.executor_evidence)
+    evidence = _resolve_executor_evidence(task, args.executor_evidence)
     binding = _binding(args.host, "auditor")
     run_dir = state.create_run(
         _flow_root(), workflow_id=task["workflow_id"], host=args.host, role="auditor",
@@ -238,9 +238,11 @@ def cmd_prepare(args) -> int:
               "scoring_commands": task["scoring_commands"],
               "cwd": task.get("cwd") or str(root)}
     delegation = auditor.prepare_delegation(binding, header)
-    state.start_attempt(run_dir, {"header": header, "delegation": delegation,
-                                  "executor_evidence": evidence})
-    _print_run_id(run_id=run_dir.name)
+    attempt_task = {"header": header, "delegation": delegation}
+    if evidence:  # 与 emit 守卫对齐:未提供引用时盘上 task.json 保持旧版形态(U3 评审 S3)
+        attempt_task["executor_evidence"] = evidence
+    state.start_attempt(run_dir, attempt_task)
+    _print_run_id(run_dir.name)
     payload = {"run_id": run_dir.name, "status": "awaiting-native-dispatch",
                "delegation_path": str(run_dir / "attempts" / "1" / "task.json"),
                "model": binding["model"], "reasoning": binding["reasoning"]}
@@ -255,6 +257,10 @@ def cmd_record(args) -> int:
     record = state.read_run(run_dir)
     if record["manifest"]["role"] != "auditor":
         raise InputError(f"run {args.run_id} is not an auditor run")
+    if record["status"]["state"] != "running":
+        # 重放会覆写回报原文,使其与裁决依据脱节;收口前显式拒绝(U3 评审 S5)
+        raise InputError(f"run {args.run_id} is already closed "
+                         f"(state {record['status']['state']!r}); refusing to replay")
     attempt_dir = run_dir / "attempts" / str(record["status"]["attempt"])
     header = json.loads((attempt_dir / "task.json").read_text(encoding="utf-8-sig"))["header"]
     try:

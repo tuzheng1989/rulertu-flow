@@ -66,7 +66,8 @@ class CliTestCase(unittest.TestCase):
 
     def invoke(self, argv, *, patches=()):
         self.stdout = io.StringIO()  # 每次调用独立捕获,避免多次 invoke 输出拼接
-        with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(io.StringIO()):
+        self.stderr = io.StringIO()  # 保留 stderr 供拒绝原因断言(U3 评审 S2)
+        with contextlib.redirect_stdout(self.stdout), contextlib.redirect_stderr(self.stderr):
             with mock.patch.multiple(agent, **patches) if patches else contextlib.suppress():
                 code = agent.main(argv)
         return code, self.stdout.getvalue()
@@ -230,6 +231,24 @@ class AuditorFlowTests(CliTestCase):
         self.assertNotIn("report_chars", output)
         self.assertIn("metrics_path", json.loads(output))
 
+    def test_record_refuses_replay_on_closed_run(self):
+        """已终结 run 重放被拒且不覆写回报原文(U3 评审 S5)。"""
+        run_id = self.prepare()
+        report = self.repo / "评 审回报.md"
+        report.write_text(PASSED_AUDITOR_REPORT, encoding="utf-8")
+        code, _ = self.invoke(["record", "auditor", "--run-id", run_id,
+                               "--result", str(report), "--evidence", "interface-evidence"])
+        self.assertEqual(code, 0)
+        attempt_dir = self.repo / ".flow" / "runs" / run_id / "attempts" / "1"
+        first_report = (attempt_dir / "report.md").read_text(encoding="utf-8")
+        tampered = self.repo / "重 放.md"
+        tampered.write_text(PASSED_AUDITOR_REPORT + "\n重放尝试", encoding="utf-8")
+        code, _ = self.invoke(["record", "auditor", "--run-id", run_id,
+                               "--result", str(tampered), "--evidence", "interface-evidence"])
+        self.assertEqual(code, 2)
+        self.assertIn("already closed", self.stderr.getvalue())
+        self.assertEqual((attempt_dir / "report.md").read_text(encoding="utf-8"), first_report)
+
     def test_record_refuses_non_auditor_run_and_unknown_run_id(self):
         with self.subTest(case="unknown run id"):
             self.assertEqual(self.invoke(["record", "auditor", "--run-id", "no-such-run",
@@ -307,6 +326,29 @@ class BriefFlagTests(CliTestCase):
         self.assertEqual(sorted(payload), ["brief", "commit", "errors", "ok", "run_id"])
         self.assertNotIn("changed_files", payload)
 
+    def test_brief_keeps_long_errors_intact(self):
+        """长错误与 blockers 原样回传不截断(U3 评审 S1)。"""
+        task_path = self.write_task({
+            "workflow_id": "w1", "host": "zcode", "repo": "R", "unit_id": "U6",
+            "unit_goal": "g", "allow_files": ["a.py"], "deps_merged": ["U1"],
+            "acceptance": "y", "scoring_commands": ["c"], "risk": "普通",
+            "worktree": "W", "branch": "b", "base_commit": "c0", "base_branch": "main"})
+        long_list = [f"越界文件清单第{n}项——" + "路径细节" * 20 for n in range(15)]
+        result = {"ok": False, "run_id": "executor-U6-x", "commit": None,
+                  "changed_files": ["rogue.txt"], "attempt_dir": "D",
+                  "brief": {**self.EXECUTOR_BRIEF, "process": "exit 3",
+                            "boundary": "not-checked", "commit": None, "file_count": 0,
+                            "blockers": ["process exit 3", *long_list]},
+                  "errors": ["process exit 3", *long_list]}
+        with mock.patch.object(agent.codex, "execute", return_value=result):
+            code, output = self.invoke(["run", "executor", "--host", "zcode",
+                                        "--task", task_path, "--brief"])
+        self.assertEqual(code, 1)
+        payload = json.loads(output)
+        self.assertEqual(payload["errors"], result["errors"])
+        self.assertEqual(payload["brief"]["blockers"], result["brief"]["blockers"])
+        self.assertIn("越界文件清单第14项", output)
+
     def test_default_output_keeps_full_payload(self):
         task_path = self.write_task({"workflow_id": "w1", "host": "zcode", "repo": "R",
                                      "plan_text": "方案", "decisions": "取舍"})
@@ -367,14 +409,28 @@ class ExecutorEvidenceTests(CliTestCase):
             ("commit mismatch", f"{run_id}:1", dict(expected_commit="wrong"), "does not match"),
             ("unit required", f"{run_id}:1", dict(unit_id=None), "unit_id is required"),
         ]
-        for label, reference, overrides, _needle in cases:
+        for label, reference, overrides, needle in cases:
             with self.subTest(label=label):
                 task_path = self.prepare_task(**overrides)
                 code, _ = self.invoke(["prepare", "auditor", "--host", "zcode", "--task", task_path,
                                        "--executor-evidence", reference])
                 self.assertEqual(code, 2, label)
+                self.assertIn(needle, self.stderr.getvalue(), label)  # 拒绝原因可归因(S2)
         # 拒绝路径不落 auditor run 记录
         self.assertEqual({path.name for path in (self.repo / ".flow" / "runs").iterdir()}, before)
+
+    def test_prepare_refuses_auditor_run_as_evidence(self):
+        """引用 auditor run 的证据被拒(U3 评审 S2):角色核对不可删。"""
+        task_path = self.prepare_task()
+        code, output = self.invoke(["prepare", "auditor", "--host", "zcode", "--task", task_path])
+        self.assertEqual(code, 0, output)
+        _, _, after = output.partition("RUN_ID=")
+        auditor_run_id = after.split()[0]
+        code, _ = self.invoke(["prepare", "auditor", "--host", "zcode",
+                               "--task", self.prepare_task(),
+                               "--executor-evidence", f"{auditor_run_id}:1"])
+        self.assertEqual(code, 2)
+        self.assertIn("not an executor run", self.stderr.getvalue())
 
     def test_prepare_without_evidence_still_works(self):
         task_path = self.prepare_task()
