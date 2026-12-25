@@ -132,16 +132,16 @@ class ParseResultTests(unittest.TestCase):
         with self.assertRaises(claude.PlannerError):
             claude.parse_result(json.dumps(stream))
 
-    def test_model_matches_normalizes_provider_and_context_suffix(self):
-        """模型归一比较:provider 前缀、[1M] 上下文后缀与大小写不影响判定。"""
-        for observed, expected, matched in (
-                ("glm-5.4[1M]", "glm-5.4", True),
-                ("account:bigmodel/GLM-5.4", "glm-5.4", True),
-                ("GLM-5.4", "glm-5.4", True),
-                ("glm-5.3-flash", "glm-5.4", False),
-                ("opus", "opus", True)):
-            with self.subTest(observed=observed):
-                self.assertEqual(claude._model_matches(observed, expected), matched)
+    def test_model_observed_is_reported_without_binding_judgement(self):
+        """模型回读纯观测:绑定 model 指 CLI 参数名,底层路由属宿主环境配置,不判 match。
+
+        (用户 2026-12-25 澄清:本机 claude 把 opus 别名路由到 glm-5.4 是设计使然)
+        """
+        self.assertFalse(hasattr(claude, "_model_matches"))  # 判定函数已删,防回归成匹配口径
+        stream = [{"type": "result", "result": "正文", "session_id": "s",
+                   "modelUsage": {"glm-5.4[1M]": {"costUSD": 0.9}}}]
+        parsed = claude.parse_result(json.dumps(stream))
+        self.assertEqual(parsed["model_observed"], "glm-5.4[1M]")  # 只观测上报
 
     def test_missing_session_id_normalizes_to_none(self):
         """缺 session_id 归一为 None。"""
@@ -301,9 +301,8 @@ class RunPlannerTests(unittest.TestCase):
         self.assertEqual(result["session_id"], "sess-planner-1")
         self.assertEqual(result["unit_map"], VALID_MAP)
         self.assertEqual([unit["id"] for unit in result["units"]], ["U1", "U2"])
-        # 旧格式替身无 modelUsage:模型未观测,不宣称匹配(ZCode 实测发现 3)
+        # 旧格式替身无 modelUsage:模型未观测,不做宣称(ZCode 实测发现 3)
         self.assertIsNone(result["model_observed"])
-        self.assertIsNone(result["model_match"])
 
         run_dir = self.flow_root / "runs" / result["run_id"]
         status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
@@ -338,8 +337,8 @@ class RunPlannerTests(unittest.TestCase):
         self.assertFalse((self.flow_root / "unit-map.md").exists())
         self.assertFalse(list(self.repo.rglob("unit-map.md")))
 
-    def test_real_stream_format_checks_model_against_binding(self):
-        """真实消息流格式替身:modelUsage 与绑定不符 → model_match=False,ok 仍 True(产物可校验)。"""
+    def test_real_stream_format_reports_observed_model(self):
+        """真实消息流格式替身:实际模型回读随结果上报,不做绑定匹配判定。"""
         stream_stub = (
             "import json, sys\n"
             "stream = [\n"
@@ -356,8 +355,8 @@ class RunPlannerTests(unittest.TestCase):
         result = self.launch([sys.executable, "-c", stream_stub, str(result_file)], self.task())
         self.assertTrue(result["ok"], result["errors"])
         self.assertTrue(result["valid"])
-        self.assertEqual(result["model_observed"], "glm-5.4[1M]")
-        self.assertFalse(result["model_match"])  # 绑定 opus vs 实际 glm-5.4,如实标记不阻断
+        self.assertEqual(result["model_observed"], "glm-5.4[1M]")  # 观测上报,路由属环境配置
+        self.assertNotIn("model_match", result)  # 不做绑定匹配判定
 
     def test_valid_candidate_persisted_to_attempt_dir(self):
         """brief-reports U2:候选图仅在成功校验后原子写入尝试目录,精简字段给单元数与路径。

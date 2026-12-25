@@ -269,7 +269,7 @@ class BriefFlagTests(CliTestCase):
         "ok": True, "run_id": "planner-unit-map-x", "session_id": "sess-p",
         "units": [{"id": "U1"}], "unit_map": "## U1: 完整正文很长" * 50, "unit_count": 1,
         "candidate_path": "P:/f/.flow/runs/x/attempts/1/unit-map-candidate.md",
-        "model_observed": "glm-5.4[1M]", "model_match": False,
+        "model_observed": "glm-5.4[1M]",
         "valid": True, "errors": []}
 
     EXECUTOR_BRIEF = {
@@ -288,13 +288,13 @@ class BriefFlagTests(CliTestCase):
         self.assertEqual(code, 0)
         payload = json.loads(output)
         self.assertEqual(sorted(payload),
-                         ["candidate_path", "errors", "model_match", "model_observed",
+                         ["candidate_path", "errors", "model_observed",
                           "ok", "run_id", "unit_count", "valid"])
         self.assertNotIn("unit_map", payload)
         self.assertNotIn("units", payload)
         self.assertNotIn("session_id", payload)
         self.assertNotIn("完整正文很长", output)
-        self.assertFalse(payload["model_match"])  # 模型不符随 brief 回传,主会话如实上报
+        self.assertEqual(payload["model_observed"], "glm-5.4[1M]")  # 实际模型随 brief 回传供主会话参考
 
     def test_run_executor_brief_filters_payload(self):
         task_path = self.write_task({

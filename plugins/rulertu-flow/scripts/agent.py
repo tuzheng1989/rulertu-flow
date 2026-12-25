@@ -96,7 +96,6 @@ def _brief_payload(result: dict, role: str) -> dict:
                 "valid": result.get("valid"), "unit_count": result.get("unit_count"),
                 "candidate_path": result.get("candidate_path"),
                 "model_observed": result.get("model_observed"),
-                "model_match": result.get("model_match"),
                 "errors": result.get("errors", [])}
     return {"ok": result.get("ok"), "run_id": result.get("run_id"),
             "commit": result.get("commit"), "brief": result.get("brief"),

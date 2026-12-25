@@ -27,7 +27,7 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 
 ## 跨宿主模式（显式启用）
 
-用户明确要求跨宿主模式时才进入本节，三角色按插件绑定表（`references/bindings.toml`）派发，以下规则优先于按名派发与通用子代理回退。宿主指启动本次工作流的主会话，委派时显式传入 `zcode`、`claude-code` 或 `codex`。角色绑定：Planner 统一 Claude Code CLI `opus`；Executor 统一 Codex CLI `glm` / `glm-5.3-flash` / `max`；Auditor 为宿主原生独立会话（ZCode `glm-5.4/max`、Claude Code `opus` 不指定推理档、Codex `gpt-6.3-astra/high`），不建设 ZCode CLI 适配器。
+用户明确要求跨宿主模式时才进入本节，三角色按插件绑定表（`references/bindings.toml`）派发，以下规则优先于按名派发与通用子代理回退。宿主指启动本次工作流的主会话，委派时显式传入 `zcode`、`claude-code` 或 `codex`。角色绑定：Planner 统一 Claude Code CLI `opus`（指 CLI 的模型参数名，其底层路由由宿主环境配置决定——实测本机路由至 glm-5.4，属用户设计；插件只核对参数传入并回读实际模型，不判定路由）；Executor 统一 Codex CLI `glm` / `glm-5.3-flash` / `max`（codex 事件流暂无模型回读字段）；Auditor 为宿主原生独立会话（ZCode `glm-5.4/max`、Claude Code `opus` 不指定推理档、Codex `gpt-6.3-astra/high`），不建设 ZCode CLI 适配器。
 
 入口为插件级脚本 `agent.py`（相对本 SKILL.md `../../scripts/agent.py`），命令以仓库根为工作目录，Windows 用 `python`、POSIX 用 `python3`：
 

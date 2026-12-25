@@ -81,19 +81,16 @@ def _result_entry(data) -> dict | None:
 
 
 def _observed_model(entry: dict) -> str | None:
-    """从结果条目提取实际模型:modelUsage 键(多模型取成本最大者)优先,回退顶层 model。"""
+    """从结果条目提取实际模型:modelUsage 键(多模型取成本最大者)优先,回退顶层 model。
+
+    只观测上报,不与绑定比较——绑定 model 指 CLI 参数名,底层路由属宿主环境配置
+    (用户 2026-12-25 澄清:本机 claude 把 opus 别名路由到 glm-5.4 是设计使然)。
+    """
     usage = entry.get("modelUsage")
     if isinstance(usage, dict) and usage:
         return max(usage, key=lambda key: usage[key].get("costUSD", 0) if isinstance(usage[key], dict) else 0)
     model = entry.get("model")
     return model if isinstance(model, str) and model.strip() else None
-
-
-def _model_matches(observed: str, expected: str) -> bool:
-    """模型归一比较:provider 前缀、[1M] 上下文后缀与大小写不影响判定(ZCode 实测发现 3)。"""
-    tail = observed.strip().rsplit("/", 1)[-1].strip().lower()
-    tail = re.sub(r"\[.*\]$", "", tail).strip()
-    return tail == expected.strip().lower()
 
 
 def parse_result(raw_text: str) -> dict:
@@ -239,13 +236,13 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     """Dispatch one planner attempt end to end; never writes .flow/unit-map.md.
 
     Success returns {"ok", "run_id", "session_id", "units", "unit_map",
-    "unit_count", "candidate_path", "model_observed", "model_match", "valid",
-    "errors"} and persists the full candidate body to the attempt directory;
-    any failure (non-zero exit, unusable stdout, invalid map) closes the
-    attempt as failed/invalid and returns {"ok", "run_id", "errors", "valid",
-    "model_observed", "model_match"} so no candidate body can ever shadow the
-    previous unit map. model_match=None means the CLI output carried no
-    readable model info (never claim binding compliance from it).
+    "unit_count", "candidate_path", "model_observed", "valid", "errors"} and
+    persists the full candidate body to the attempt directory; any failure
+    (non-zero exit, unusable stdout, invalid map) closes the attempt as
+    failed/invalid and returns {"ok", "run_id", "errors", "valid",
+    "model_observed"} so no candidate body can ever shadow the previous unit
+    map. model_observed is purely informational: the bound model names the CLI
+    argument, and the underlying routing belongs to the host environment.
     """
     if os.environ.get(RECURSION_MARKER):
         raise PlannerError("nested dispatch refused")
@@ -306,17 +303,14 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     if code != 0:
         errors.append(f"planner process exited with code {code}")
     valid = code == 0 and not errors and result_text is not None
-    # 模型回读核对(ZCode 实测发现 3):observed 为 None 时未观测不宣称;不符时如实标记
-    # model_match=False 但不阻断——单元图质量由五项/无环/边界机械校验,模型落实问题报告主会话处置
-    model_match = (None if model_observed is None
-                   else _model_matches(model_observed, binding["model"]))
+    # 模型回读纯观测(用户澄清:绑定 model 指 CLI 参数名,底层路由属宿主环境配置,不判 match)
 
     if not valid:
         state.finish_attempt(run_dir, state="failed", process_exit=code,
                              deliverable="invalid", result_data={"errors": errors,
                                                                  "model_observed": model_observed})
         return {"ok": False, "run_id": run_dir.name, "errors": errors, "valid": False,
-                "model_observed": model_observed, "model_match": model_match}
+                "model_observed": model_observed}
 
     # brief-reports U2:候选图完整正文原子落盘本次尝试目录,宿主按需读取全文;
     # 失败路径不写文件、不返回候选路径,旧尝试的候选不受影响,unit-map.md 仍由宿主写入
@@ -329,4 +323,4 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     return {"ok": True, "run_id": run_dir.name, "session_id": session_id, "units": units,
             "unit_map": result_text, "unit_count": len(units),
             "candidate_path": str(candidate), "valid": True, "errors": [],
-            "model_observed": model_observed, "model_match": model_match}
+            "model_observed": model_observed}
