@@ -1,6 +1,6 @@
 ---
 name: codex-cli
-description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（-c model_reasoning_effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或需要跨模型第二意见、只读咨询、独立提案、方案评审、变更评审等只读场景时使用。
+description: 直接驱动 Codex CLI 的通用指南：非交互执行（codex exec）、会话保持（thread_id 提取与 exec resume）、指定模型（-m）、思考档（--effort）、沙箱分级、profile、结构化输出与会话管理命令。当用户要求让 Codex 执行写任务、指定模型或思考档跑 Codex、续接或管理 Codex 会话、诊断 codex 登录环境，或需要跨模型第二意见、只读咨询、独立提案、方案评审、变更评审等只读场景时使用。
 ---
 
 # codex-cli — 直接驱动 Codex CLI
@@ -83,13 +83,13 @@ codex exec -s read-only -C <目标目录> --json -o <last.md> "<任务指令>" >
 
 | 场景 | 首选参数（默认 profile） | GPT 用量受限后的回退参数 |
 |---|---|---|
-| 大多数需要第二意见的独立审计 | `-m gpt-6.1-sol -c model_reasoning_effort=high` | `-p glm -m glm-5.4 -c model_reasoning_effort=max` |
-| 极度复杂问题的推理与求解 | `-m gpt-6.3-astra -c model_reasoning_effort=high` | 未配置，报告用量限制 |
-| 日常普通任务 | `-m gpt-6.2-sol -c model_reasoning_effort=medium` | `-p glm -m glm-5.3-flash -c model_reasoning_effort=max` |
+| 大多数需要第二意见的独立审计 | `-m gpt-6.1-sol --effort high` | `-p glm -m glm-5.4 --effort max` |
+| 极度复杂问题的推理与求解 | `-m gpt-6.3-astra --effort high` | 未配置，报告用量限制 |
+| 日常普通任务 | `-m gpt-6.2-sol --effort medium` | `-p glm -m glm-5.3-flash --effort max` |
 
 - 默认 profile 省略 `-p`。GLM 回退通过 `-p glm` 加载本机 profile。
 - 收到明确的 GPT 用量或配额限制时，若用户未锁定配置，按表中同一场景的参数继续任务。写任务已部分执行时，先检查工作区和事件流，再把剩余步骤交给回退模型。汇报时说明回退原因和实际使用的模型。用户锁定配置、对应场景未配置回退或回退失败时，报告阻塞原因。
-- `-m`（`--model`）指定模型，`-c model_reasoning_effort=<档>` 指定思考档。裸词如 `high`、`max` 可直接传给 `-c`，具体取值由模型和 profile 支持情况决定。
+- `-m`（`--model`）指定模型，`--effort <档>` 指定思考档（codex 0.180.0 起的专用旗标，实测 `exec` 与 `exec resume` 均支持；裸词如 `high`、`max` 直接传给 `--effort`，具体取值由模型和 profile 支持情况决定。旧版经通用配置开关 `-c model_reasoning_effort=<档>` 的写法仍可用但已弃用，不再推荐）。
 
 ## 场景速查
 
@@ -98,7 +98,7 @@ codex exec -s read-only -C <目标目录> --json -o <last.md> "<任务指令>" >
 | 只读问询/第二意见/方案评审 | `codex exec -s read-only -C <目录> --json -o <out> "<问题>"` |
 | 写任务 | `codex exec -s workspace-write -C <目录> --json -o <out> "<任务>"` |
 | 续会话 | `codex exec resume <id> --json -o <out2> "<追加>"` |
-| 指定模型+思考档 | `codex exec -m <model> -c model_reasoning_effort=<档> ...` |
+| 指定模型+思考档 | `codex exec -m <model> --effort <档> ...` |
 | 结构化输出 | `codex exec --output-schema <schema.json> --json -o <out> ...` |
 | 一次性不留痕 | 加 `--ephemeral` |
 | 切配置组 | `-p <profile>`（profile 文件在 `$CODEX_HOME/`） |

@@ -137,11 +137,11 @@ class ExecutorTestCase(unittest.TestCase):
 
 class CommandTests(unittest.TestCase):
     def test_first_command_argv_is_frozen(self):
-        """build_first_command:argv 精确符合冻结形态(三参数/workspace-write/-C/--json/-o/-)。"""
+        """build_first_command:argv 精确符合冻结形态(思考档走 --effort 专用旗标,0.180.0 实测)。"""
         worktree, output = Path("C:/wt"), Path("C:/out/report.md")
         argv = codex.build_first_command(["codex"], BINDING, worktree, output)
         self.assertEqual(argv, ["codex", "exec", "-p", "glm", "-m", "glm-5.3-flash",
-                                "-c", "model_reasoning_effort=max", "-s", "workspace-write",
+                                "--effort", "max", "-s", "workspace-write",
                                 "-C", str(worktree), "--json", "-o", str(output), "-"])
 
     def test_repair_command_resumes_with_identical_triple(self):
@@ -150,11 +150,11 @@ class CommandTests(unittest.TestCase):
         first = codex.build_first_command(["codex"], BINDING, worktree, output)
         repair = codex.build_repair_command(["codex"], BINDING, "sess-9", output)
         self.assertEqual(repair, ["codex", "exec", "resume", "sess-9", "-p", "glm",
-                                  "-m", "glm-5.3-flash", "-c", "model_reasoning_effort=max",
+                                  "-m", "glm-5.3-flash", "--effort", "max",
                                   "--json", "-o", str(output), "-"])
         self.assertNotIn("-C", repair)
-        self.assertEqual([repair[repair.index(f) + 1] for f in ("-p", "-m", "-c")],
-                         [first[first.index(f) + 1] for f in ("-p", "-m", "-c")])
+        self.assertEqual([repair[repair.index(f) + 1] for f in ("-p", "-m", "--effort")],
+                         [first[first.index(f) + 1] for f in ("-p", "-m", "--effort")])
 
 
 class DelegationTests(unittest.TestCase):
@@ -632,8 +632,8 @@ class RepairTests(ExecutorTestCase):
         self.assertEqual(args2[:3], ["exec", "resume", "sess-u6"])
         self.assertEqual(args2[-1], "-")
         self.assertEqual(args2[args2.index("-p") + 1], "glm")
-        self.assertEqual([args2[args2.index(f) + 1] for f in ("-p", "-m", "-c")],
-                         [args1[args1.index(f) + 1] for f in ("-p", "-m", "-c")])
+        self.assertEqual([args2[args2.index(f) + 1] for f in ("-p", "-m", "--effort")],
+                         [args1[args1.index(f) + 1] for f in ("-p", "-m", "--effort")])
         self.assertNotIn("rogue", " ".join(args2))
         record = state.read_run(run_dir)
         self.assertEqual(record["status"]["attempt"], 2)

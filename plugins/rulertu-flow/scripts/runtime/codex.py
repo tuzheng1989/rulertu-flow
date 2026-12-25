@@ -30,9 +30,12 @@ class ExecutorError(ValueError):
 
 
 def build_first_command(prefix: list[str], binding: dict, worktree, output) -> list[str]:
-    """Frozen argv for a fresh Codex session; the trailing "-" reads the prompt from stdin."""
+    """Frozen argv for a fresh Codex session; the trailing "-" reads the prompt from stdin.
+
+    思考档走 --effort 专用旗标(codex 0.180.0 实测;旧的 -c model_reasoning_effort 已弃用)。
+    """
     return [*prefix, "exec", "-p", binding["profile"], "-m", binding["model"],
-            "-c", f"model_reasoning_effort={binding['reasoning']}",
+            "--effort", binding["reasoning"],
             "-s", "workspace-write", "-C", str(worktree),
             "--json", "-o", str(output), "-"]
 
@@ -41,7 +44,7 @@ def build_repair_command(prefix: list[str], binding: dict, session_id, output) -
     """Frozen argv for resuming a session: same profile/model/reasoning as the first run."""
     return [*prefix, "exec", "resume", session_id,
             "-p", binding["profile"], "-m", binding["model"],
-            "-c", f"model_reasoning_effort={binding['reasoning']}",
+            "--effort", binding["reasoning"],
             "--json", "-o", str(output), "-"]
 
 
