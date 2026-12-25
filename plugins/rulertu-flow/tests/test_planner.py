@@ -104,6 +104,44 @@ class ParseResultTests(unittest.TestCase):
         self.assertEqual(parsed["result"], "单元图正文")
         self.assertEqual(parsed["session_id"], "sess-1")
         self.assertEqual(parsed["raw"]["cost"], 3)
+        self.assertIsNone(parsed["model_observed"])
+
+    def test_message_stream_array_extracts_final_result_entry(self):
+        """真实 claude CLI 格式(stdout 为消息流数组)取最后一个 result 元素(ZCode 实测发现 3)。"""
+        stream = [
+            {"type": "system", "subtype": "heartbeat", "estimated_tokens": 1},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": "拆解中"}]}},
+            {"type": "result", "subtype": "success", "is_error": False,
+             "result": "单元图正文", "session_id": "sess-real",
+             "modelUsage": {"glm-5.4[1M]": {"costUSD": 0.86, "canonicalModel": "glm-5.4[1m]"}}},
+        ]
+        parsed = claude.parse_result(json.dumps(stream, ensure_ascii=False))
+        self.assertEqual(parsed["result"], "单元图正文")
+        self.assertEqual(parsed["session_id"], "sess-real")
+        self.assertEqual(parsed["model_observed"], "glm-5.4[1M]")
+
+    def test_model_observed_prefers_costliest_model_when_multiple(self):
+        """多模型混合用量取成本最大者为实际模型。"""
+        stream = [{"type": "result", "result": "正文", "session_id": "s",
+                   "modelUsage": {"opus": {"costUSD": 0.1}, "glm-5.4": {"costUSD": 0.9}}}]
+        self.assertEqual(claude.parse_result(json.dumps(stream))["model_observed"], "glm-5.4")
+
+    def test_stream_without_result_entry_raises(self):
+        """消息流数组无 result 元素 → PlannerError。"""
+        stream = [{"type": "system", "subtype": "heartbeat"}]
+        with self.assertRaises(claude.PlannerError):
+            claude.parse_result(json.dumps(stream))
+
+    def test_model_matches_normalizes_provider_and_context_suffix(self):
+        """模型归一比较:provider 前缀、[1M] 上下文后缀与大小写不影响判定。"""
+        for observed, expected, matched in (
+                ("glm-5.4[1M]", "glm-5.4", True),
+                ("account:bigmodel/GLM-5.4", "glm-5.4", True),
+                ("GLM-5.4", "glm-5.4", True),
+                ("glm-5.3-flash", "glm-5.4", False),
+                ("opus", "opus", True)):
+            with self.subTest(observed=observed):
+                self.assertEqual(claude._model_matches(observed, expected), matched)
 
     def test_missing_session_id_normalizes_to_none(self):
         """缺 session_id 归一为 None。"""
@@ -116,8 +154,8 @@ class ParseResultTests(unittest.TestCase):
                 claude.parse_result(payload)
 
     def test_bad_json_and_non_object_raise(self):
-        """坏 JSON、数组、标量、空串都归一为 PlannerError,不抛原始异常。"""
-        for payload in ("{not json", "[]", "42", ""):
+        """坏 JSON、标量、空串都归一为 PlannerError,不抛原始异常。"""
+        for payload in ("{not json", "42", ""):
             with self.subTest(payload=payload), self.assertRaises(claude.PlannerError):
                 claude.parse_result(payload)
 
@@ -263,6 +301,9 @@ class RunPlannerTests(unittest.TestCase):
         self.assertEqual(result["session_id"], "sess-planner-1")
         self.assertEqual(result["unit_map"], VALID_MAP)
         self.assertEqual([unit["id"] for unit in result["units"]], ["U1", "U2"])
+        # 旧格式替身无 modelUsage:模型未观测,不宣称匹配(ZCode 实测发现 3)
+        self.assertIsNone(result["model_observed"])
+        self.assertIsNone(result["model_match"])
 
         run_dir = self.flow_root / "runs" / result["run_id"]
         status = json.loads((run_dir / "status.json").read_text(encoding="utf-8"))
@@ -296,6 +337,27 @@ class RunPlannerTests(unittest.TestCase):
         # 任何路径都不得落盘 unit-map.md,主控复核后自行写入
         self.assertFalse((self.flow_root / "unit-map.md").exists())
         self.assertFalse(list(self.repo.rglob("unit-map.md")))
+
+    def test_real_stream_format_checks_model_against_binding(self):
+        """真实消息流格式替身:modelUsage 与绑定不符 → model_match=False,ok 仍 True(产物可校验)。"""
+        stream_stub = (
+            "import json, sys\n"
+            "stream = [\n"
+            "    {'type': 'system', 'subtype': 'heartbeat'},\n"
+            "    {'type': 'result', 'subtype': 'success',\n"
+            "     'result': open(sys.argv[1], encoding='utf-8').read(),\n"
+            "     'session_id': 'sess-real-model',\n"
+            "     'modelUsage': {'glm-5.4[1M]': {'costUSD': 0.9}}},\n"
+            "]\n"
+            "sys.stdout.write(json.dumps(stream, ensure_ascii=False))\n"
+        )
+        result_file = self.root / "stream-result.txt"
+        result_file.write_text(VALID_MAP, encoding="utf-8")
+        result = self.launch([sys.executable, "-c", stream_stub, str(result_file)], self.task())
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertTrue(result["valid"])
+        self.assertEqual(result["model_observed"], "glm-5.4[1M]")
+        self.assertFalse(result["model_match"])  # 绑定 opus vs 实际 glm-5.4,如实标记不阻断
 
     def test_valid_candidate_persisted_to_attempt_dir(self):
         """brief-reports U2:候选图仅在成功校验后原子写入尝试目录,精简字段给单元数与路径。

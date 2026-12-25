@@ -17,7 +17,7 @@ Python 不派发、不启动进程、不写文件,**不能凭本地配置(bindin
 
 1. 取绑定:`contracts.binding_for(bindings, host, role)`,按实际宿主传 `zcode` / `auditor`;
 2. 组装委派:委派文本 = `prepare_delegation(binding, header)` 输出全文;
-3. 派发:主控用 **Agent 工具(general-purpose)** 创建独立子会话,把委派文本整体作为任务描述传入;
+3. 派发:主控用 **Agent 工具(subagents 插件的 `auditor` 角色代理)** 创建独立子会话,把委派文本整体作为任务描述传入;该 wrapper 的 frontmatter 已钉 `model` + `thoughtLevel`(与 `bindings.toml` 的 `[auditor.host.zcode]` 一致,门禁 `validate_repo.py` 断言两者一致)——不钉时子代理继承会话模型,回报的实际模型与绑定核对必判 conflict。委派头同时要求评审对象与对比基点分节**逐字包含委派原文**(不转写、不加粗、不插叙),否则机器核对的子串匹配会误判不符;
 4. 回收:子会话完成回报后,主控把回报原文写入 result 文件,执行
    `agent.py record auditor --run-id <id> --result <file>` 核对(该入口由接入单元提供;脚本不可用时按下文规则人工核对)。
 

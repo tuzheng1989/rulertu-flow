@@ -125,6 +125,7 @@ class PrepareDelegationTests(unittest.TestCase):
         self.assertIn("退出码 <数字>", text)
         self.assertIn("无必修项时必修段留空,不要写『无』", text)
         self.assertIn("派发配置:模型 <实际模型>", text)
+        self.assertIn("评审对象与对比基点分节必须逐字包含委派头给出的原文", text)
         self.assertIn("F1:已查明(证据:<位置>)", text)
         self.assertIn("F1:未查明(缺口:<缺什么>)", text)
 
@@ -190,6 +191,13 @@ class RecordResultTests(unittest.TestCase):
                 self.assertEqual(result["verdict"], "blocked")
                 self.assertIn("报告与委派不符", result["reasons"][0])
 
+    def test_verbatim_target_with_paraphrased_addendum_passes(self):
+        """评审对象分节逐字含委派原文+后续转写补充 → 通过(ZCode 实测发现 1 的约定钉子)。"""
+        report = make_report(target=f"{HEADER['target']}\n\n"
+                             "该文件新增判分复跑按序号逐项核验与故障追溯结论。")
+        result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+        self.assertEqual(result["verdict"], "passed")
+
     def test_nonzero_exit_with_passing_conclusion_is_blocked(self):
         result = auditor.record_result(
             BINDING, HEADER, make_report(exit_code="2"), "interface-evidence")
@@ -241,6 +249,20 @@ class RecordResultTests(unittest.TestCase):
         self.assertEqual(result["model_status"], "conflict")
         self.assertEqual(result["model_observed"], "opus")
         self.assertIn("实际配置与指定冲突", result["reasons"][0])
+
+    def test_model_claim_matches_after_provider_prefix_and_case_normalization(self):
+        """完整 provider id 与大写短名的模型声明归一后匹配(ZCode 实测发现 2 的配套钉子)。"""
+        for claim in ("模型 account:bigmodel-individual-coding-plan/GLM-5.4",
+                      "模型 GLM-5.4"):
+            with self.subTest(claim=claim):
+                report = make_report(model_line=f"- 派发配置:{claim} / 推理档 max")
+                result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+                self.assertEqual(result["verdict"], "passed", claim)
+                self.assertEqual(result["model_status"], "confirmed")
+        # 不同模型(即使大小写变体)仍冲突
+        report = make_report(model_line="- 派发配置:模型 GLM-5.3-Flash / 推理档 max")
+        result = auditor.record_result(BINDING, HEADER, report, "interface-evidence")
+        self.assertEqual(result["model_status"], "conflict")
 
     def test_mandatory_findings_yield_findings_verdict(self):
         report = make_report(mandatory="- 修复错误处理\n- 补充空值用例")

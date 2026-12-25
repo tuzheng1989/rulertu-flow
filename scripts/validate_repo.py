@@ -110,6 +110,22 @@ def validate() -> list[str]:
     require((PLUGIN / "skills" / "implement-plan" / "references" / "native-auditor.md").is_file(),
             "native auditor dispatch reference missing", errors)
 
+    # auditor wrapper 钉住的模型须与绑定表 zcode 行一致:子代理继承会话模型时绑定核对必冲突
+    import tomllib
+    bindings = tomllib.loads((PLUGIN / "references" / "bindings.toml").read_text(encoding="utf-8"))
+    expected_model = bindings["auditor"]["host"]["zcode"]["name"].strip().lower()
+    wrapper = (ROOT / "plugins" / "subagents" / "agents" / "auditor.md").read_text(encoding="utf-8")
+    wrapper_front = re.match(r"^---\n(.*?)\n---\n", wrapper, re.DOTALL)
+    require(wrapper_front is not None, "auditor wrapper frontmatter missing", errors)
+    if wrapper_front is not None:
+        pinned = re.search(r"^model:\s*(\S+)", wrapper_front[1], re.M)
+        require(pinned is not None, "auditor wrapper must pin the bound model", errors)
+        if pinned is not None:
+            actual_model = pinned.group(1).rsplit("/", 1)[-1].strip().lower()
+            require(actual_model == expected_model,
+                    f"auditor wrapper model differs from binding: {actual_model} != {expected_model}",
+                    errors)
+
     hooks_path = PLUGIN / "hooks" / "hooks.json"
     require(hooks_path.is_file(), "hooks.json missing", errors)
     if hooks_path.is_file():
@@ -157,10 +173,17 @@ def validate() -> list[str]:
         require(wrapper_path.is_file(), f"subagents wrapper missing: {role}", errors)
         if wrapper_path.is_file():
             wrapper = wrapper_path.read_text(encoding="utf-8")
-            require("model:" not in wrapper, f"subagents {role} wrapper must not pin a model", errors)
-            require("thoughtLevel:" not in wrapper, f"subagents {role} wrapper must not pin a thought level", errors)
+            if role == "auditor":
+                # auditor 原生派发必须钉绑定规格(ZCode 实测:子代理继承会话模型,绑定核对必判 conflict),
+                # 与上方 auditor wrapper × bindings.toml 一致性断言配合;planner/executor 走 external CLI,保持不钉
+                require("model:" in wrapper, "subagents auditor wrapper must pin the bound model", errors)
+                require("thoughtLevel:" in wrapper, "subagents auditor wrapper must pin a thought level", errors)
+            else:
+                require("model:" not in wrapper, f"subagents {role} wrapper must not pin a model", errors)
+                require("thoughtLevel:" not in wrapper, f"subagents {role} wrapper must not pin a thought level", errors)
             require(f"references/roles/{role}.md" in wrapper, f"subagents {role} wrapper lacks role pointer", errors)
-            require(len(wrapper.splitlines()) <= 10, f"subagents {role} wrapper is not thin", errors)
+            if role != "auditor":
+                require(len(wrapper.splitlines()) <= 10, f"subagents {role} wrapper is not thin", errors)
             if role == "auditor":
                 require("tools: [Read, Bash]" in wrapper, "subagents auditor wrapper tools must be Read+Bash", errors)
         require((subagents / "references" / "roles" / f"{role}.md").is_file(), f"subagents role body missing: {role}", errors)

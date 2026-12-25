@@ -70,20 +70,54 @@ def build_delegation(contract: str, plan_text: str, decisions: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _result_entry(data) -> dict | None:
+    """定位结果条目:真实 CLI 输出为消息流数组时取最后一个 result 元素(ZCode 实测发现 3)。"""
+    if isinstance(data, list):
+        entries = [item for item in data if isinstance(item, dict) and item.get("type") == "result"]
+        return entries[-1] if entries else None
+    if isinstance(data, dict) and data.get("type") == "result":
+        return data
+    return None
+
+
+def _observed_model(entry: dict) -> str | None:
+    """从结果条目提取实际模型:modelUsage 键(多模型取成本最大者)优先,回退顶层 model。"""
+    usage = entry.get("modelUsage")
+    if isinstance(usage, dict) and usage:
+        return max(usage, key=lambda key: usage[key].get("costUSD", 0) if isinstance(usage[key], dict) else 0)
+    model = entry.get("model")
+    return model if isinstance(model, str) and model.strip() else None
+
+
+def _model_matches(observed: str, expected: str) -> bool:
+    """模型归一比较:provider 前缀、[1M] 上下文后缀与大小写不影响判定(ZCode 实测发现 3)。"""
+    tail = observed.strip().rsplit("/", 1)[-1].strip().lower()
+    tail = re.sub(r"\[.*\]$", "", tail).strip()
+    return tail == expected.strip().lower()
+
+
 def parse_result(raw_text: str) -> dict:
-    """Extract {"result", "session_id", "raw"} from one ``--output-format json`` stdout."""
+    """Extract {"result", "session_id", "model_observed", "raw"} from one ``--output-format json`` stdout.
+
+    Accepts both the single result object and the real CLI message-stream array.
+    """
     try:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
         raise PlannerError(f"planner stdout is not valid JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise PlannerError(f"planner stdout is not a JSON object: {type(data).__name__}")
-    if not isinstance(data.get("result"), str):
-        raise PlannerError("planner stdout JSON has no string field: result")
-    session_id = data.get("session_id")
+    entry = _result_entry(data)
+    if entry is None and isinstance(data, dict):
+        entry = data if isinstance(data.get("result"), str) else None  # 旧单对象格式兼容
+    if entry is None:
+        kind = type(data).__name__
+        raise PlannerError(f"planner stdout has no result entry: {kind}")
+    if not isinstance(entry.get("result"), str):
+        raise PlannerError("planner result entry has no string field: result")
+    session_id = entry.get("session_id")
     if not isinstance(session_id, str):
         session_id = None
-    return {"result": data["result"], "session_id": session_id, "raw": data}
+    return {"result": entry["result"], "session_id": session_id,
+            "model_observed": _observed_model(entry), "raw": data}
 
 
 def _split_list(value: str) -> list[str]:
@@ -205,11 +239,13 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     """Dispatch one planner attempt end to end; never writes .flow/unit-map.md.
 
     Success returns {"ok", "run_id", "session_id", "units", "unit_map",
-    "unit_count", "candidate_path", "valid", "errors"} and persists the full
-    candidate body to the attempt directory; any failure (non-zero exit,
-    unusable stdout, invalid map) closes the attempt as failed/invalid and
-    returns only {"ok", "run_id", "errors", "valid"} so no candidate body can
-    ever shadow the previous unit map.
+    "unit_count", "candidate_path", "model_observed", "model_match", "valid",
+    "errors"} and persists the full candidate body to the attempt directory;
+    any failure (non-zero exit, unusable stdout, invalid map) closes the
+    attempt as failed/invalid and returns {"ok", "run_id", "errors", "valid",
+    "model_observed", "model_match"} so no candidate body can ever shadow the
+    previous unit map. model_match=None means the CLI output carried no
+    readable model info (never claim binding compliance from it).
     """
     if os.environ.get(RECURSION_MARKER):
         raise PlannerError("nested dispatch refused")
@@ -256,10 +292,12 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     units: list[dict] = []
     session_id = None
     result_text = None
+    model_observed = None
     try:
         parsed = parse_result(events_text)
         session_id = parsed["session_id"]
         result_text = parsed["result"]
+        model_observed = parsed["model_observed"]
         report = validate_unit_map(result_text)
         errors = list(report["errors"])
         units = list(report["units"])
@@ -268,11 +306,17 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     if code != 0:
         errors.append(f"planner process exited with code {code}")
     valid = code == 0 and not errors and result_text is not None
+    # 模型回读核对(ZCode 实测发现 3):observed 为 None 时未观测不宣称;不符时如实标记
+    # model_match=False 但不阻断——单元图质量由五项/无环/边界机械校验,模型落实问题报告主会话处置
+    model_match = (None if model_observed is None
+                   else _model_matches(model_observed, binding["model"]))
 
     if not valid:
         state.finish_attempt(run_dir, state="failed", process_exit=code,
-                             deliverable="invalid", result_data={"errors": errors})
-        return {"ok": False, "run_id": run_dir.name, "errors": errors, "valid": False}
+                             deliverable="invalid", result_data={"errors": errors,
+                                                                 "model_observed": model_observed})
+        return {"ok": False, "run_id": run_dir.name, "errors": errors, "valid": False,
+                "model_observed": model_observed, "model_match": model_match}
 
     # brief-reports U2:候选图完整正文原子落盘本次尝试目录,宿主按需读取全文;
     # 失败路径不写文件、不返回候选路径,旧尝试的候选不受影响,unit-map.md 仍由宿主写入
@@ -280,7 +324,9 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
     state.atomic_write(candidate, result_text)
     state.finish_attempt(run_dir, state="finished", process_exit=code, deliverable="valid",
                          result_data={"session_id": session_id, "units": units,
-                                      "candidate_path": str(candidate), "errors": []})
+                                      "candidate_path": str(candidate),
+                                      "model_observed": model_observed, "errors": []})
     return {"ok": True, "run_id": run_dir.name, "session_id": session_id, "units": units,
             "unit_map": result_text, "unit_count": len(units),
-            "candidate_path": str(candidate), "valid": True, "errors": []}
+            "candidate_path": str(candidate), "valid": True, "errors": [],
+            "model_observed": model_observed, "model_match": model_match}

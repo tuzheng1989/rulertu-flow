@@ -26,7 +26,7 @@ _REASON_INCOMPLETE = "评审者自报未完成"
 _REASON_MODEL_CONFLICT = "实际配置与指定冲突"
 
 _EXIT_CODE = re.compile(r"退出码\D*?(\d+)")
-_CLAIMED_MODEL = re.compile(r"模型[:：\s]*([^\s/]+)")
+_CLAIMED_MODEL = re.compile(r"模型[:：\s]*([^\s]+)")
 _HEAD_COLONS = (":", chr(0xFF1A))  # 半角冒号与全角冒号(U+FF1A),显式构造防止转写退化
 _MANDATORY_PLACEHOLDERS = ("无", "None")  # 防御中文习惯占位写法
 _CHECK_ID = re.compile(r"\bC(\d+)\b")
@@ -91,6 +91,7 @@ def prepare_delegation(binding: dict, header: dict) -> str:
         "## 未核实范围",
         "## 结论:通过 或 结论:未完成",
         "- 判分复跑段中每条判分命令必须带序号(C1、C2…)并在其后写明 `退出码 <数字>`;",
+        "- 评审对象与对比基点分节必须逐字包含委派头给出的原文(不转写、不加粗、不插叙),供机器核对;",
         "- 有过程故障需说明原因时,增加分节 `## 故障追溯`,按必修编号逐条写"
         " `F1:已查明(证据:<位置>)` 或 `F1:未查明(缺口:<缺什么>)`;",
         "- 无必修项时必修段留空,不要写『无』;",
@@ -174,6 +175,16 @@ def _claimed_model(report_text: str) -> str | None:
             if match:
                 return match.group(1)
     return None
+
+
+def _model_matches(observed: str, expected: str) -> bool:
+    """模型声明与指定归一比较:取最后一段、忽略大小写。
+
+    兼容完整 provider id(account:…/GLM-5.4)与大小写转写(GLM-5.4 vs glm-5.4);
+    不同模型仍判冲突(ZCode 实测发现 2 的配套核对)。
+    """
+    tail = observed.strip().rsplit("/", 1)[-1].strip().lower()
+    return tail == expected.strip().lower()
 
 
 def _blocked(reasons: list[str], *, model_status: str = "unknown",
@@ -362,7 +373,7 @@ def record_result(binding: dict, header: dict, report_text: str, dispatch_eviden
     model_observed = _claimed_model(report_text)
     if model_observed is None:
         return _blocked(["派发配置声明缺失,实际模型不可确认"], checks=checks)
-    if model_observed != binding["model"]:
+    if not _model_matches(model_observed, binding["model"]):
         return _blocked([_REASON_MODEL_CONFLICT],
                         model_status="conflict", model_observed=model_observed, checks=checks)
 
