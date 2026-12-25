@@ -298,13 +298,19 @@ class RunPlannerTests(unittest.TestCase):
         self.assertFalse(list(self.repo.rglob("unit-map.md")))
 
     def test_valid_candidate_persisted_to_attempt_dir(self):
-        """brief-reports U2:候选图仅在成功校验后原子写入尝试目录,精简字段给单元数与路径。"""
-        result = self.launch(self.stub_result(VALID_MAP), self.task())
+        """brief-reports U2:候选图仅在成功校验后原子写入尝试目录,精简字段给单元数与路径。
+
+        落盘调用点经 mock 钉住必须走 state.atomic_write(U2 评审 S1)。
+        """
+        with mock.patch.object(claude.state, "atomic_write",
+                               wraps=claude.state.atomic_write) as write:
+            result = self.launch(self.stub_result(VALID_MAP), self.task())
         self.assertTrue(result["ok"], result["errors"])
         attempt = self.flow_root / "runs" / result["run_id"] / "attempts" / "1"
         candidate = attempt / "unit-map-candidate.md"
         self.assertTrue(candidate.is_file())
         self.assertEqual(candidate.read_text(encoding="utf-8"), VALID_MAP)
+        self.assertTrue(any(call.args[0] == candidate for call in write.call_args_list))
         self.assertEqual(result["unit_count"], 2)
         self.assertEqual(result["candidate_path"], str(candidate))
         record = json.loads((attempt / "result.json").read_text(encoding="utf-8"))
@@ -321,7 +327,7 @@ class RunPlannerTests(unittest.TestCase):
         self.assertEqual(Path(result["candidate_path"]).read_text(encoding="utf-8"), big_map)
 
     def test_invalid_candidate_is_never_persisted(self):
-        """无效候选不落盘、不返回候选路径,旧尝试的候选文件不受影响。"""
+        """无效候选不落盘、不返回候选路径(run 目录内无候选残留)。"""
         result = self.launch(self.stub_result("这不是单元图"), self.task())
         self.assertFalse(result["ok"])
         self.assertNotIn("unit_count", result)

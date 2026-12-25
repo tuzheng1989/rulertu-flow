@@ -439,6 +439,8 @@ class ExecuteTests(ExecutorTestCase):
         self.assertEqual(brief["process"], "ok")
         self.assertEqual(brief["boundary"], "ok")
         self.assertEqual(brief["tests"], "unverified")
+        self.assertTrue(brief["unverified"])  # U2 评审 S2:防误推文案必须随 brief 在场
+        self.assertIn("不能从 ok 推出", brief["unverified"][0])
         self.assertEqual(brief["file_count"], 1)
         self.assertEqual(brief["blockers"], [])
         self.assertEqual(brief["attempt"], 1)
