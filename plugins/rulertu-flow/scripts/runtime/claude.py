@@ -204,10 +204,12 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
                 on_run_id=None) -> dict:
     """Dispatch one planner attempt end to end; never writes .flow/unit-map.md.
 
-    Success returns {"ok", "run_id", "session_id", "units", "unit_map", "valid",
-    "errors"}; any failure (non-zero exit, unusable stdout, invalid map) closes
-    the attempt as failed/invalid and returns only {"ok", "run_id", "errors",
-    "valid"} so no candidate body can ever shadow the previous unit map.
+    Success returns {"ok", "run_id", "session_id", "units", "unit_map",
+    "unit_count", "candidate_path", "valid", "errors"} and persists the full
+    candidate body to the attempt directory; any failure (non-zero exit,
+    unusable stdout, invalid map) closes the attempt as failed/invalid and
+    returns only {"ok", "run_id", "errors", "valid"} so no candidate body can
+    ever shadow the previous unit map.
     """
     if os.environ.get(RECURSION_MARKER):
         raise PlannerError("nested dispatch refused")
@@ -272,7 +274,13 @@ def run_planner(task: dict, *, flow_root: Path, timeout: float | None = None,
                              deliverable="invalid", result_data={"errors": errors})
         return {"ok": False, "run_id": run_dir.name, "errors": errors, "valid": False}
 
+    # brief-reports U2:候选图完整正文原子落盘本次尝试目录,宿主按需读取全文;
+    # 失败路径不写文件、不返回候选路径,旧尝试的候选不受影响,unit-map.md 仍由宿主写入
+    candidate = attempt / "unit-map-candidate.md"
+    state.atomic_write(candidate, result_text)
     state.finish_attempt(run_dir, state="finished", process_exit=code, deliverable="valid",
-                         result_data={"session_id": session_id, "units": units, "errors": []})
+                         result_data={"session_id": session_id, "units": units,
+                                      "candidate_path": str(candidate), "errors": []})
     return {"ok": True, "run_id": run_dir.name, "session_id": session_id, "units": units,
-            "unit_map": result_text, "valid": True, "errors": []}
+            "unit_map": result_text, "unit_count": len(units),
+            "candidate_path": str(candidate), "valid": True, "errors": []}

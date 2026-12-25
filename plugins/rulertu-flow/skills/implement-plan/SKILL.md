@@ -33,12 +33,13 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 
 | 角色 | 命令 | 要点 |
 |---|---|---|
-| Planner | `run planner --host <宿主> --task <任务文件>` | 任务文件含 `workflow_id`、`plan_text`（定稿方案）、`decisions`（已裁决取舍）、`repo`。stdout 先打印 `RUN_ID` 再等待结束输出 JSON 摘要。主控校验候选单元图（五项、依赖无环、并行边界不重叠）后自行原子写入 `.flow/unit-map.md`；无效结果不得覆盖旧图，拆解错误退回 Planner 修订 |
-| Executor | `run executor --host <宿主> --task <任务文件>` | 每单元一个任务文件（单元五项 + `worktree/branch/base_commit/base_branch/allow_files/deps_merged`）。并行由主控同时启动多条命令（上限 3），首次与返修参数一致，提交经 Git 核实（分支归属、相对基点差异、越界拒绝），进程失败不自动重做 |
-| Auditor（原生） | `prepare auditor --host <宿主> --task <任务文件>`，宿主派发原生子会话后 `record auditor --run-id <id> --result <回报文件> --evidence <none\|text-only\|interface-evidence>` | Python 只准备委派与收取回报，不宣称已创建原生子代理。委派全文在 run 目录 `attempts/1/task.json` 的 `delegation` 字段；派发步骤与证据分层宣称规则见 [native-auditor](references/native-auditor.md) |
-| 状态与恢复 | `status --run-id <id>`；`resume --run-id <id> --task <任务文件>` | `status` 只读查询并列出需核对的现场；`resume` 仅续接原 Executor（同一单元、分支、worktree、会话），拒绝用调用参数覆盖原绑定。返修上限仍按检查预算表 |
+| Planner | `run planner --host <宿主> --task <任务文件> --brief` | 任务文件含 `workflow_id`、`plan_text`（定稿方案）、`decisions`（已裁决取舍）、`repo`。stdout 先打印 `RUN_ID` 再等待结束输出精简回执（单元数、校验结果、候选路径）。候选全文在尝试目录 `unit-map-candidate.md`，主控按需读取全文、校验（五项、依赖无环、并行边界不重叠）后自行原子写入 `.flow/unit-map.md`；无效结果不落盘不覆盖旧图，拆解错误退回 Planner 修订 |
+| Executor | `run executor --host <宿主> --task <任务文件> --brief` | 每单元一个任务文件（单元五项 + `worktree/branch/base_commit/base_branch/allow_files/deps_merged`）。并行由主控同时启动多条命令（上限 3），首次与返修参数一致，提交经 Git 核实（分支归属、相对基点差异、越界拒绝），进程失败不自动重做。精简回执只带提交、文件数与 `process/boundary/tests` 三层判定（`tests` 恒标 `unverified`，测试结论不能从 ok 推出，判分由 Auditor 或主控复跑核实）；完整文件清单在尝试目录 `result.json`，阻塞项与错误原样回传不截断 |
+| Auditor（原生） | `prepare auditor --host <宿主> --task <任务文件> [--executor-evidence <run_id>:<attempt>]`，宿主派发原生子会话后 `record auditor --run-id <id> --result <回报文件> --evidence <none\|text-only\|interface-evidence>` | Python 只准备委派与收取回报，不宣称已创建原生子代理。评审 Executor 单元时用 `--executor-evidence` 引用其运行编号与尝试编号，`prepare` 核对工作流、单元与对应提交，attempt 缺失按缺口拒绝、不回退最新尝试。`record` 把回报原文转存尝试目录 `report.md`（唯一一份）并写 `metrics.json` 计量；已终结 run 重放被拒绝。委派全文在 run 目录 `attempts/1/task.json` 的 `delegation` 字段；派发步骤与证据分层宣称规则见 [native-auditor](references/native-auditor.md) |
+| 状态与恢复 | `status --run-id <id>`；`resume --run-id <id> --task <任务文件> [--brief]` | `status` 只读查询并列出需核对的现场；`resume` 仅续接原 Executor（同一单元、分支、worktree、会话），拒绝用调用参数覆盖原绑定。返修上限仍按检查预算表 |
 
 - 退出码：`0` 成功；`1` 记录在案的失败（回报被拒、verify 不通过）；`2` 输入或配置拒绝（缺契约/profile、未知宿主、委派校验不通过）——不静默降级，逐项报告。
+- **三角色软预算与计量**：Planner、Executor、Auditor 优先保留必修问题、阻塞原因、未验证项和核验所需信息；试测起点（正常回报／异常回报，单位 token）Planner 300／600、Executor 200／500、Auditor 300／800，超额不触发截断或重跑，记录实际超额情况。主会话默认用 `--brief` 收精简回执，只在决策需要时展开尝试目录中的完整产物；Auditor 先独立复跑，出现必修项或证据矛盾后才查看对应尝试记录（按 `--executor-evidence` 的运行编号与尝试编号定位）。计量数据保留在本次尝试目录（`metrics.json`），不随回执回传，原生报告单独记录，不把 `record` 打印的短结果当成主会话收到的全部内容。
 - 开工前可用 `doctor --host <宿主>` 列出实际 CLI 路径、版本、来源、profile 与契约可用性；账号可用性与真实提交能力仍以首次调用为冒烟。
 - 每次委派的 run 记录落在 `.flow/runs/<run_id>/`（manifest/status/attempts），同一方案由 `workflow_id` 关联。跨会话恢复以未关闭的单元票为入口：用 `status` 判定仍在执行、已提交待验、已合并待验、可返修或现场冲突，不静默改派已有任务；更换宿主导致原生评审无法履行时报告缺口，由用户决定。
 - 模型组合属待验证选择，实测后可调整绑定表；缺字段时绑定表加载即拒绝，不得手工绕过。
