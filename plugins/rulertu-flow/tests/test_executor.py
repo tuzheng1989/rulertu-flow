@@ -50,11 +50,13 @@ mode = os.environ.get("FAKE_MODE", "commit")
 if mode == "exit3":
     sys.exit(3)
 if mode == "commit":
-    rel = os.environ.get("FAKE_COMMIT_FILE", "src/app.py")
-    target = Path.cwd() / rel
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(f"executor change {time.time_ns()}\\n", encoding="utf-8")
-    subprocess.run(["git", "add", rel], check=True)
+    rels = os.environ.get("FAKE_COMMIT_FILES",
+                          os.environ.get("FAKE_COMMIT_FILE", "src/app.py")).split(",")
+    for rel in rels:
+        target = Path.cwd() / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"executor change {time.time_ns()}\\n", encoding="utf-8")
+        subprocess.run(["git", "add", rel], check=True)
     subprocess.run(["git", *["-c", "user.email=test@example.com", "-c", "user.name=test",
                              "-c", "commit.gpgsign=false"], "commit", "-m", "executor unit work"],
                    check=True)
@@ -427,6 +429,77 @@ class ExecuteTests(ExecutorTestCase):
         self.assertEqual(record["status"]["state"], "failed")
         self.assertEqual(record["status"]["deliverable"], "invalid")
 
+    def test_brief_layers_process_boundary_and_tests(self):
+        """brief-reports U2:brief 三层判定分开,tests 标未核实,证据引用指向本次尝试。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        result = self.run_execute(task)
+        self.assertTrue(result["ok"], result)
+        brief = result["brief"]
+        self.assertEqual(brief["process"], "ok")
+        self.assertEqual(brief["boundary"], "ok")
+        self.assertEqual(brief["tests"], "unverified")
+        self.assertTrue(brief["unverified"])  # U2 评审 S2:防误推文案必须随 brief 在场
+        self.assertIn("不能从 ok 推出", brief["unverified"][0])
+        self.assertEqual(brief["file_count"], 1)
+        self.assertEqual(brief["blockers"], [])
+        self.assertEqual(brief["attempt"], 1)
+        self.assertEqual(brief["run_id"], result["run_id"])
+        self.assertEqual(brief["commit"], result["commit"])
+        self.assertNotIn("changed_files", brief)
+        self.assertTrue(brief["attempt_dir"].endswith("attempts\\1") or
+                        Path(brief["attempt_dir"]).name == "1")
+
+    def test_brief_boundary_violation_carries_blockers(self):
+        """越界失败:process 与 boundary 分开,blockers 完整保留越界文件,不截断。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        result = self.run_execute(task, FAKE_COMMIT_FILE="rogue.txt")
+        self.assertFalse(result["ok"])
+        brief = result["brief"]
+        self.assertEqual(brief["process"], "ok")
+        self.assertEqual(brief["boundary"], result["errors"])
+        self.assertIn("rogue.txt", " ".join(brief["blockers"]))
+        self.assertEqual(brief["file_count"], 1)
+
+    def test_brief_process_failure_marks_boundary_not_checked(self):
+        """进程失败:process=exit 3、boundary=not-checked(终局不再核验),blockers 给原因。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        result = self.run_execute(task, FAKE_MODE="exit3")
+        self.assertFalse(result["ok"])
+        brief = result["brief"]
+        self.assertEqual(brief["process"], "exit 3")
+        self.assertEqual(brief["boundary"], "not-checked")
+        self.assertEqual(brief["blockers"], ["process exit 3"])
+
+    def test_brief_without_commit_keeps_zero_files(self):
+        """无提交失败:commit 为空、文件数 0、blockers 说明无提交。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        result = self.run_execute(task, FAKE_MODE="plain")
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["brief"]["commit"])
+        self.assertEqual(result["brief"]["file_count"], 0)
+        self.assertTrue(result["brief"]["blockers"])
+
+    def test_brief_keeps_count_only_for_long_boundary(self):
+        """长边界清单:brief 只带文件数不回传清单,完整清单仍在本次尝试 result.json。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        extra = [f"src/extra{n}.py" for n in range(1, 9)]
+        task = make_task(repo, base, "unit/u6-executor",
+                         allow_files=["src/app.py", *extra])
+        result = self.run_execute(task,
+                                  FAKE_COMMIT_FILES=",".join(["src/app.py", *extra[:3]]))
+        self.assertTrue(result["ok"], result)
+        brief = result["brief"]
+        self.assertEqual(brief["file_count"], 4)
+        self.assertNotIn("extra1.py", json.dumps(brief))
+        record = json.loads(
+            (self.root / "flow" / "runs" / result["run_id"] / "attempts" / "1" / "result.json")
+            .read_text(encoding="utf-8"))
+        self.assertEqual(record["changed_files"], ["src/app.py", *extra[:3]])
+
     def test_preflight_failure_blocks_process(self):
         """execute 前置检查不过:ExecutorError 且不启动进程。"""
         repo, base = make_repo(self.root, branch="unit/u6-executor")
@@ -507,6 +580,29 @@ class RepairTests(ExecutorTestCase):
         record = state.read_run(run_dir)
         self.assertEqual(record["status"]["state"], "finished")
         self.assertEqual(record["status"]["attempt"], 1)
+
+    def test_repair_brief_points_to_second_attempt_and_first_survives(self):
+        """brief-reports U2:首轮失败+返修成功,两次证据独立可查,首轮 failed 结果不被覆盖。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        first = self.run_execute(task, FAKE_MODE="exit3", FAKE_THREAD_ID="sess-u6")
+        self.assertFalse(first["ok"])
+        run_dir = self.root / "flow" / "runs" / first["run_id"]
+        with environment(CODEX_HOME=str(self.home), FAKE_THREAD_ID="sess-u6-r2"), \
+                mock.patch.object(codex.runner, "resolve_cli",
+                                  return_value=[sys.executable, str(self.fake)]):
+            second = codex.repair(task, run_dir, timeout=60, heartbeat=5)
+        self.assertTrue(second["ok"], second)
+        self.assertEqual(second["brief"]["attempt"], 2)
+        self.assertEqual(second["brief"]["process"], "ok")
+        first_result = json.loads(
+            (run_dir / "attempts" / "1" / "result.json").read_text(encoding="utf-8"))
+        second_result = json.loads(
+            (run_dir / "attempts" / "2" / "result.json").read_text(encoding="utf-8"))
+        self.assertEqual(first_result["state"], "failed")
+        self.assertEqual(first_result["errors"], ["process exit 3"])
+        self.assertEqual(second_result["state"], "finished")
+        self.assertNotEqual(first_result["session_id"], second_result["session_id"])
 
     def test_repair_resumes_session_with_original_binding(self):
         """repair 端到端:resume 同一会话,三参数与首次一致,不受传入绑定与 task host 影响。"""
