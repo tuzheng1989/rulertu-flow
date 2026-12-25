@@ -32,8 +32,10 @@ DEFAULT_EFFORT = "max"
 
 # L2：stderr 含模型名且含以下模式之一 → 模型名不可用
 L2_PATTERNS = ("not found", "invalid", "unknown", "no access", "permission")
-# L3：stderr 含以下之一 → 强度不支持，回落 high
-L3_PATTERNS = ("model_reasoning_effort", "reasoning effort")
+# L3：stderr 含以下之一 → 强度不支持，回落 high。
+# "effort" 为宽松子串,覆盖新旧写法(codex 0.180.0 起推荐 --effort,旧 -c model_reasoning_effort 已弃用)
+# 与各版本模型的报错文本;误触发仅多一次 high 回落,保守安全。
+L3_PATTERNS = ("effort",)
 
 # 各模式默认提示词，{in_path} 替换为尝试目录内 in.md 的绝对路径
 DEFAULT_PROMPTS = {
@@ -449,7 +451,7 @@ def main(argv=None) -> int:
         else:
             cmd = [*codex_prefix, "exec", "--json", "--skip-git-repo-check",
                    "-s", "read-only", "-C", workdir, "-m", args.model,
-                   "-c", 'model_reasoning_effort="%s"' % effort,
+                   "--effort", effort,
                    "-o", out_path, prompt]
 
         timed_out = False

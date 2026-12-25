@@ -41,9 +41,8 @@ def emit_ok():
     ev = {"type": "thread.started", "thread_id": os.environ.get("FAKE_THREAD_ID", "th-default")}
     if "-m" in argv:
         ev["model"] = argv[argv.index("-m") + 1]
-    for a in argv:
-        if a.startswith("model_reasoning_effort="):
-            ev["model_reasoning_effort"] = a.split("=", 1)[1].strip('"')
+    if "--effort" in argv:
+        ev["model_reasoning_effort"] = argv[argv.index("--effort") + 1]
     print(json.dumps(ev))
     print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 120, "output_tokens": 48}}))
 
@@ -76,10 +75,11 @@ elif mode == "model_not_found":
     print("ERROR: model %s not found" % m, file=sys.stderr)
     sys.exit(1)
 elif mode in ("effort_unsupported", "effort_always"):
-    if mode == "effort_unsupported" and 'model_reasoning_effort="high"' in argv:
+    if mode == "effort_unsupported" and "--effort" in argv \
+            and argv[argv.index("--effort") + 1] == "high":
         emit_ok()
     else:
-        print("error: unknown config key model_reasoning_effort", file=sys.stderr)
+        print("error: unsupported effort level for this model", file=sys.stderr)
         sys.exit(1)
 elif mode == "resume_fail":
     if "resume" in argv:
@@ -156,6 +156,11 @@ def run_listen(env, mode="diverge", task="t1", budget=3, extra=(), fake_env=None
 def result_of(proc):
     """断言 stdout 是单个 JSON 并解析返回。"""
     return json.loads(proc.stdout)
+
+
+def effort_of(argv):
+    """从假 codex 捕获的 argv 里取 --effort 的值；无则 None。"""
+    return argv[argv.index("--effort") + 1] if "--effort" in argv else None
 
 
 def read_state(env, task="t1"):
@@ -311,8 +316,8 @@ def test_l3_effort_fallback_to_high(env):
     assert r["budget_remaining"] == 1  # 3 - 2：回落重试也扣次
     entries = read_fake_log(env)
     assert len(entries) == 2
-    assert 'model_reasoning_effort="max"' in entries[0]["argv"]
-    assert 'model_reasoning_effort="high"' in entries[1]["argv"]
+    assert effort_of(entries[0]["argv"]) == "max"
+    assert effort_of(entries[1]["argv"]) == "high"
     assert read_state(env)["used"] == 2
 
 
@@ -445,7 +450,8 @@ def test_diverge_blindspot_always_fresh(env):
     assert p2.returncode == 0, p2.stderr
     entries = read_fake_log(env)
     assert all("resume" not in e["argv"] for e in entries)
-    assert all("-m" in e["argv"] and "-C" in e["argv"] and "-c" in e["argv"] for e in entries)
+    assert all("-m" in e["argv"] and "-C" in e["argv"] and "--effort" in e["argv"]
+               for e in entries)
     assert read_state(env)["used"] == 2
     # blindspot 同理（新 workdir 由 fixture 隔离，直接再跑一次验证不含 resume）
     p3 = run_listen(env, mode="blindspot", task="t-b", fake_env={"FAKE_THREAD_ID": "th-b1"})
@@ -463,12 +469,13 @@ def test_attack_second_run_auto_resume_with_delta_prompt(env):
                     fake_env={"FAKE_THREAD_ID": "th-a2"})
     assert p2.returncode == 0, p2.stderr
     entries = read_fake_log(env)
-    # 第 1 次 fresh：含 -m/-c/-C，无 resume；第 2 次 resume：含 thread_id，不含 -m
+    # 第 1 次 fresh：含 -m/--effort/-C，无 resume；第 2 次 resume：含 thread_id，不含 -m
     assert "resume" not in entries[0]["argv"]
-    assert "-m" in entries[0]["argv"] and "-c" in entries[0]["argv"] and "-C" in entries[0]["argv"]
+    assert "-m" in entries[0]["argv"] and "--effort" in entries[0]["argv"] \
+        and "-C" in entries[0]["argv"]
     argv2 = entries[1]["argv"]
     assert "resume" in argv2 and "th-a1" in argv2
-    assert "-m" not in argv2 and "-c" not in argv2
+    assert "-m" not in argv2 and "--effort" not in argv2
     assert entries[1]["prompt"] == delta.read_text(encoding="utf-8")
     t = read_state(env)
     assert t["used"] == 2
