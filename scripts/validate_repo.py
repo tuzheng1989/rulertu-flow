@@ -103,6 +103,8 @@ def validate() -> list[str]:
 
     require((PLUGIN / "scripts" / "codex_exec.py").is_file(), "shared codex exec layer missing", errors)
     require((PLUGIN / "scripts" / "agent.py").is_file(), "cross-host agent entry missing", errors)
+    require((PLUGIN / "scripts" / "check_delegation.py").is_file(),
+            "delegation pre-dispatch checker missing", errors)
     require((PLUGIN / "references" / "bindings.toml").is_file(), "cross-host bindings table missing", errors)
     for module in ("contracts", "runner", "state", "auditor", "claude", "codex"):
         require((PLUGIN / "scripts" / "runtime" / f"{module}.py").is_file(),
@@ -196,6 +198,9 @@ def validate() -> list[str]:
         require(subagent in implement, f"implement-plan must cite {subagent}", errors)
     require("codex_exec.py" in implement, "implement-plan must route Codex via codex_exec.py", errors)
     require("agent.py" in implement, "implement-plan must route cross-host dispatch via agent.py", errors)
+    require("check_delegation.py" in implement,
+            "implement-plan must check delegations before dispatch", errors)
+    require("委派单先落盘" in implement, "implement-plan must persist delegations before dispatch", errors)
     require("跨宿主模式" in implement, "implement-plan cross-host section missing", errors)
     require("native-auditor.md" in implement, "implement-plan must link native-auditor reference", errors)
     require("../../scripts/read_role.py" in implement and (PLUGIN / "scripts/read_role.py").is_file(),

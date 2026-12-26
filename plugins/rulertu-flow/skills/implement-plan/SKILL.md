@@ -22,6 +22,8 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 - 脚本在源码中读取 `plugins/subagents/references/roles/<角色>.md`，在安装缓存中读取 `<marketplace>/subagents/<版本>/references/roles/<角色>.md`。缓存中若宿主已指明生效的 subagents 版本，传 `--version X.Y.Z`，否则按数字选最高的三段版本。两个插件独立升版，不套用 rulertu-flow 的版本号。
 - 本地没有 subagents 契约、选定版本缺文件、内容为空或读取失败时，停止该角色派发，报告角色及错误路径，提示检查同一市场的 subagents 安装。不得改用旧版本、其他项目的副本或空提示词。
 - 三个封装都不钉模型，继承会话模型与推理档；契约不可用时阻断并报告，不降级为无契约派发。
+- **委派单先落盘再派发**：三类委派（planner 拆解、executor 实施、auditor 评审）的完整委派单先写入 `.flow/delegations/<单元编号或角色>.md`，Agent 的 prompt 只写该文件路径与一句执行指令——长文本不经模型生成通道，杜绝截断与转写污染（真实案例：kyros-observer 的 T4 委派仅 922 字符即截断、worktree 路径被上下文词污染成 `C:\接缝tuzhe`，executor 拿到残缺指令）。
+- **派发前机械自检**：对落盘委派跑 `python ../../scripts/check_delegation.py <委派文件> --unit <编号> --worktree <worktree路径> --profile <planner|executor|auditor>`（相对本 SKILL.md 所在目录解析），校验非空、篇幅下限（防截断）、单元编号、worktree 路径与该角色的字段行锚点（executor：`判分命令:` / `验收标准:` / `文件边界:`）；不通过即修正重检，不带病派发。prompt 自身仍应一眼扫过——它是唯一不经自检的部分。
 
 显式启用跨宿主模式时，三角色改按下方「跨宿主模式」派发；未启用时以上按名派发行为不变。
 
