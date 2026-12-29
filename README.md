@@ -72,7 +72,7 @@ Codex：marketplace 位置决定可见范围——仓库内 `.agents/plugins/mar
 19 个技能，按用途分组：
 
 - **阅读与研究**：`article-guide`（文章互动导读：选项式确定起点、分块讲解、按需搜索与保存学习进度）、`deep-research`（深度研究，多源搜索通道）、`company-research`（公司调研）、`strategic-analysis`（战略分析）、`roundtable-analysis`（多视角圆桌分析）、`deepxiv`（论文检索与阅读）、`sag`（本地语义搜索）
-- **思维工具**：`brainstorm`（思维探索引擎三模式：深钻——检验假设，区分已知事实、推断和证据缺口；扩散——可能性地图横向铺开，只发散不收敛；创意——把参考物的深层机制翻译成意料之外、情理之中的设计）、`feynman-tutor`（费曼式教学）
+- **思维工具**：`brainstorm`（按意图组合深钻、扩散与创意，用共创笔记保留值得继续探索的想法、依据和开放问题）、`feynman-tutor`（费曼式教学）
 - **写作与转化**：`writing-for-human`（面向人类读者的写作、改稿与审阅）、`write-report`（报告成稿后处理：compose 改稿 / audit 引用审计 / format 格式研究，内置长文引擎）、`humanizer`（去 AI 味改写与检测）、`book-to-skill`（书籍转技能）、`paper-to-code`（论文转代码）
 - **文档转换**：`docs-trans`（转换单一入口：anydoc-to-md 文档转 MD 含 OCR 三级路由 / url-to-md 网页转 MD / md-to-pdf 含 Mermaid 预渲染 / html-to-pdf）、`gongwen-trans`（GB/T 9704 公文 DOCX/PDF 生成）、`screen-condense`（录屏自动精简）
 - **工作总结**：`work-summary`（汇总个人或团队工作记录，支持持久工作区及跨周期分尺度融合）
