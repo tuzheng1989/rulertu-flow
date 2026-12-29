@@ -12,6 +12,7 @@ PLUGIN = Path(__file__).parents[1]
 sys.path.insert(0, str(PLUGIN / "scripts"))
 
 import agent  # noqa: E402
+from runtime import codex  # noqa: E402
 
 SKILL = (PLUGIN / "skills/implement-plan/SKILL.md").read_text(encoding="utf-8")
 AUDITOR_REF = (PLUGIN / "skills/implement-plan/references/native-auditor.md").read_text(
@@ -51,6 +52,13 @@ class WorkflowDocTests(unittest.TestCase):
         switches = _switches(agent.build_parser())
         for needle in ("--brief", "--executor-evidence"):
             self.assertIn(needle, switches)
+
+    def test_skill_quotes_executor_notes_and_field_contract(self):
+        """SKILL.md 逐字引用执行说明与返修说明(文案单一来源),并声明两字段契约。"""
+        self.assertIn(codex.FIRST_RUN_NOTES, SKILL)
+        self.assertIn(codex.REPAIR_NOTES, SKILL)
+        for needle in ("implementation_hints", "repair_context", "build_delegation()"):
+            self.assertIn(needle, SKILL)
 
 
 if __name__ == "__main__":

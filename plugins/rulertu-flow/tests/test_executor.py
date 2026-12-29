@@ -158,10 +158,9 @@ class CommandTests(unittest.TestCase):
 
 
 class DelegationTests(unittest.TestCase):
-    def test_delegation_contains_contract_and_header_fields(self):
-        """build_delegation:契约全文在前,委派头含单元五项与提交规则。"""
-        contract = "CONTRACT-FULL-TEXT"
-        task = {
+    @staticmethod
+    def delegation_task() -> dict:
+        return {
             "unit_id": "U6",
             "unit_goal": "Codex Executor 调用器",
             "allow_files": ["a.py", "b/c.py"],
@@ -170,6 +169,11 @@ class DelegationTests(unittest.TestCase):
             "scoring_commands": ["python -m unittest discover -v"],
             "branch": "unit/u6-executor",
         }
+
+    def test_delegation_contains_contract_and_header_fields(self):
+        """build_delegation:契约全文在前,委派头含单元五项与提交规则。"""
+        contract = "CONTRACT-FULL-TEXT"
+        task = self.delegation_task()
         text = codex.build_delegation(contract, task)
         self.assertLess(text.index(contract), text.index("## 委派头"))
         self.assertIn("单元:U6 — Codex Executor 调用器", text)
@@ -177,6 +181,36 @@ class DelegationTests(unittest.TestCase):
                      "判分命令全绿才提交", "python -m unittest discover -v",
                      "unit/u6-executor", "不推送、不合并、不改主工作区", "回报:实际改动文件"):
             self.assertIn(item, text)
+
+    def test_first_run_delegation_carries_notes_and_hints(self):
+        """build_delegation 首跑:恒附执行说明;给实施线索时渲染编号段,不给则无该段。"""
+        contract = "CONTRACT-FULL-TEXT"
+        task = self.delegation_task()
+        base = codex.build_delegation(contract, task)
+        self.assertIn("## 执行说明", base)
+        self.assertIn(codex.FIRST_RUN_NOTES, base)
+        self.assertNotIn("## 实施线索", base)
+        hinted = codex.build_delegation(contract, task, hints=["线索一", "线索二"])
+        self.assertIn("## 实施线索", hinted)
+        self.assertIn("1. 线索一", hinted)
+        self.assertIn("2. 线索二", hinted)
+
+    def test_repair_delegation_carries_target_and_evidence(self):
+        """build_delegation 返修:渲染返修对象与五项证据,不附首跑执行说明与线索段。"""
+        contract = "CONTRACT-FULL-TEXT"
+        task = self.delegation_task()
+        context = {"failure": "门禁红", "repro": "跑 x 用例", "evidence": "尝试 1 日志",
+                   "keep": "不改公开接口", "reverify": "先 x 后全部判分"}
+        text = codex.build_delegation(contract, task, repair_context=context,
+                                      repair_target="单元 U6、尝试 2、被检提交 abc1234")
+        self.assertIn("## 返修", text)
+        self.assertIn("返修对象:单元 U6、尝试 2、被检提交 abc1234", text)
+        self.assertIn(codex.REPAIR_NOTES, text)
+        self.assertIn("## 返修证据", text)
+        self.assertIn("| 失败行为 | 门禁红 |", text)
+        self.assertIn("| 保持条件 | 不改公开接口 |", text)
+        self.assertNotIn("## 执行说明", text)
+        self.assertNotIn("## 实施线索", text)
 
 
 class PreflightTests(unittest.TestCase):
@@ -245,6 +279,37 @@ class PreflightTests(unittest.TestCase):
         result = codex.preflight(self.task, codex_home=home)
         self.assertTrue(result["ok"])
         self.assertEqual(result["errors"], [])
+
+    def test_hints_and_repair_context_are_validated(self):
+        """preflight:线索超三条/类型错、返修证据未知键/缺项/类型错/空 failure 逐项报错。"""
+        context = {"failure": "f", "repro": "r", "evidence": "e", "keep": "k", "reverify": "v"}
+        cases = [
+            ({"implementation_hints": ["a", "b", "c", "d"]}, "at most 3"),
+            ({"implementation_hints": "线索"}, "must be a list"),
+            ({"implementation_hints": ["a", "  "]}, "non-empty strings"),
+            ({"repair_context": {**context, "extra": "x"}}, "unknown fields"),
+            ({"repair_context": {"failure": "f"}}, "missing fields"),
+            ({"repair_context": {**context, "repro": 1}}, "must be a string"),
+            ({"repair_context": {**context, "failure": "   "}}, "must be non-empty"),
+            ({"repair_context": ["failure"]}, "must be an object"),
+        ]
+        for overrides, needle in cases:
+            with self.subTest(needle=needle):
+                result = codex.preflight({**self.task, **overrides})
+                self.assertFalse(result["ok"])
+                self.assertIn(needle, " ".join(result["errors"]))
+
+    def test_valid_hints_and_repair_context_pass(self):
+        """preflight:合法线索与返修证据不拦截;旧任务不带新字段同样通过。"""
+        home = self.root / "home-ok"
+        home.mkdir()
+        (home / "glm.config.toml").write_text("", encoding="utf-8")
+        context = {"failure": "f", "repro": "r", "evidence": "e", "keep": "k", "reverify": "v"}
+        result = codex.preflight({**self.task, "implementation_hints": ["线索一"],
+                                  "repair_context": context}, codex_home=home)
+        self.assertTrue(result["ok"], result)
+        plain = codex.preflight(self.task, codex_home=home)
+        self.assertTrue(plain["ok"], plain)
 
 
 class VerifyCommitTests(unittest.TestCase):
@@ -639,6 +704,52 @@ class RepairTests(ExecutorTestCase):
         self.assertEqual(record["status"]["attempt"], 2)
         self.assertEqual(record["status"]["state"], "finished")
         self.assertEqual(record["attempts"][-1]["n"], 2)
+
+    def test_repair_delegation_records_derived_target_and_evidence(self):
+        """repair 委派:返修对象由脚本从 run 记录推导(单元/尝试/被检提交),五项证据逐项渲染。"""
+        repo, base = make_repo(self.root, branch="unit/u6-executor")
+        task = make_task(repo, base, "unit/u6-executor")
+        first = self.run_execute(task, FAKE_THREAD_ID="sess-u6")
+        self.assertTrue(first["ok"], first)
+        repair_task = {**task, "repair_context": {
+            "failure": "门禁红:测试 x 失败",
+            "repro": "python -m unittest tests.test_x",
+            "evidence": "尝试 1 stderr.log",
+            "keep": "不改变公开接口",
+            "reverify": "先跑 x,再跑全部判分命令",
+        }}
+        run_dir = self.root / "flow" / "runs" / first["run_id"]
+        with environment(CODEX_HOME=str(self.home)), mock.patch.object(
+                codex.runner, "resolve_cli",
+                return_value=[sys.executable, str(self.fake)]):
+            second = codex.repair(repair_task, run_dir, timeout=60, heartbeat=5)
+        self.assertTrue(second["ok"], second)
+        delegation = json.loads(
+            (run_dir / "attempts" / "2" / "task.json").read_text(encoding="utf-8"))["delegation"]
+        self.assertIn(f"返修对象:单元 U6、尝试 1、被检提交 {first['commit']}", delegation)
+        self.assertIn(codex.REPAIR_NOTES, delegation)
+        self.assertIn("| 失败行为 | 门禁红:测试 x 失败 |", delegation)
+        self.assertIn("| 复验 | 先跑 x,再跑全部判分命令 |", delegation)
+        self.assertNotIn("## 执行说明", delegation)  # 返修不重附首跑执行说明
+
+    def test_repair_rejects_malformed_repair_context(self):
+        """repair 证据拒绝:repair_context 带未知键或缺项时报错,新尝试不建立、进程不启动。"""
+        run_dir = self.make_run()
+        state.start_attempt(run_dir, {"task": {}, "delegation": "x"})
+        state.finish_attempt(run_dir, state="finished", process_exit=0, deliverable="valid",
+                             result_data={"session_id": "sess-1", "commit": "c0ffee"})
+        bad = {**self.matching_task(),
+               "repair_context": {"failure": "gate red", "extra": "x"}}
+        with mock.patch.object(codex.runner.subprocess, "Popen") as popen:
+            with self.assertRaises(codex.ExecutorError) as ctx:
+                codex.repair(bad, run_dir)
+        popen.assert_not_called()
+        message = str(ctx.exception)
+        self.assertIn("repair_context rejected", message)
+        self.assertIn("unknown fields", message)
+        self.assertIn("missing fields", message)
+        record = state.read_run(run_dir)
+        self.assertEqual(record["status"]["attempt"], 1)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,30 @@ BINDINGS = Path(contracts.__file__).resolve().parents[2] / "references" / "bindi
 _REPAIR_STATES = ("finished", "failed")
 _REQUIRED_TASK_LISTS = ("allow_files", "scoring_commands", "deps_merged")
 
+# 首次实施执行说明:何时停止比较方案、何时用一次真实执行替代继续推演;
+# 预期红测是开发反馈,不误记为正式门禁失败。文案单一来源,SKILL.md 逐字引用(测试钉住)。
+FIRST_RUN_NOTES = (
+    "核对本单元的公开入口、既定取舍和最近的同类实现。能沿用现有实现时，选择一条符合约束的路径。"
+    "先通过公开接口写出并运行能复现目标差距的测试，确认失败原因符合预期，再完成最小实现。"
+    "只有测试结果、实际接口或依赖与预期冲突时，才重新审视已定方案。\n\n"
+    "定向测试用于开发反馈。实现完成后仍运行全部单元判分命令和受影响测试。"
+    "正式判分失败就停止，不提交，向主控返回失败命令、关键原文和证据位置。"
+    "需要改变公共契约、文件边界或验收标准时按原规则上报。"
+)
+
+# 返修说明:只补差异不撤约束;现场不匹配上报不盲改;仍只修一次,门禁再红即停。
+REPAIR_NOTES = (
+    "返修不撤掉原目标和边界，不把主控猜测写成必须采用的修法。\n\n"
+    "对合并后才出现的问题，先确认原 worktree 能否复现、是否缺少集成依赖。"
+    "现场不匹配时上报，不在旧基点盲改。\n\n"
+    "仍由同一 Executor 修一次，门禁再红即停。审计员保留独立复跑和自主判断。"
+)
+
+_REPAIR_FIELDS = ("failure", "repro", "evidence", "keep", "reverify")
+_REPAIR_LABELS = {"failure": "失败行为", "repro": "最小复现", "evidence": "证据位置",
+                  "keep": "保持条件", "reverify": "复验"}
+_MAX_HINTS = 3
+
 
 class ExecutorError(ValueError):
     """Delegation, dispatch or repair refused before or after the Codex process."""
@@ -74,7 +98,44 @@ def preflight(task: dict, *, codex_home: Path | None = None) -> dict:
         value = task.get(field)
         if not isinstance(value, list) or not value:
             errors.append(f"task field required as non-empty list: {field}")
+    errors += _hints_errors(task.get("implementation_hints"))
+    errors += _repair_context_errors(task.get("repair_context"))
     return {"ok": not errors, "errors": errors}
+
+
+def _hints_errors(hints) -> list[str]:
+    """实施线索校验:可选;出现时必须是非空字符串列表且不超过三条。"""
+    if hints is None:
+        return []
+    if not isinstance(hints, list):
+        return ["implementation_hints must be a list of strings when present"]
+    errors = []
+    if len(hints) > _MAX_HINTS:
+        errors.append(f"implementation_hints allows at most {_MAX_HINTS} items, got {len(hints)}")
+    if any(not isinstance(item, str) or not item.strip() for item in hints):
+        errors.append("implementation_hints items must be non-empty strings")
+    return errors
+
+
+def _repair_context_errors(ctx) -> list[str]:
+    """返修证据校验:可选;出现时必须恰有五项且全为字符串,failure 非空。"""
+    if ctx is None:
+        return []
+    if not isinstance(ctx, dict):
+        return ["repair_context must be an object when present"]
+    errors = []
+    unknown = sorted(set(ctx) - set(_REPAIR_FIELDS))
+    if unknown:
+        errors.append("repair_context has unknown fields: " + ", ".join(unknown))
+    missing = [field for field in _REPAIR_FIELDS if field not in ctx]
+    if missing:
+        errors.append("repair_context is missing fields: " + ", ".join(missing))
+    for field in _REPAIR_FIELDS:
+        if field in ctx and not isinstance(ctx[field], str):
+            errors.append(f"repair_context field must be a string: {field}")
+    if isinstance(ctx.get("failure"), str) and not ctx["failure"].strip():
+        errors.append("repair_context failure must be non-empty")
+    return errors
 
 
 def verify_commit(worktree: Path, branch: str, base_commit: str, allow_files: list[str]) -> dict:
@@ -119,8 +180,13 @@ def verify_commit(worktree: Path, branch: str, base_commit: str, allow_files: li
     return {"ok": not errors, "errors": errors, "commit": commit, "changed_files": changed}
 
 
-def build_delegation(contract: str, task: dict) -> str:
-    """Assemble the executor contract plus the delegation header built from the task."""
+def build_delegation(contract: str, task: dict, *, hints=None, repair_context=None,
+                     repair_target: str | None = None) -> str:
+    """Assemble the executor contract plus the delegation header built from the task.
+
+    首次与返修共用委派头,内容分开:首次恒附执行说明、可选实施线索;
+    返修(repair_target 给出时)渲染返修对象与返修证据,不再附执行说明。
+    """
     lines = [
         contract.rstrip("\n"),
         "",
@@ -139,6 +205,24 @@ def build_delegation(contract: str, task: dict) -> str:
         f"- 提交规则:提交到当前分支({task['branch']}),不推送、不合并、不改主工作区",
         "- 回报:实际改动文件、命令文本、退出码、提交说明",
     ]
+    if repair_target is not None:
+        lines += [
+            "",
+            "## 返修",
+            "",
+            f"返修对象:{repair_target}",
+            "",
+            REPAIR_NOTES,
+        ]
+        if repair_context:
+            lines += ["", "## 返修证据", "", "| 项目 | 内容 |", "|---|---|"]
+            lines += [f"| {_REPAIR_LABELS[field]} | {repair_context[field]} |"
+                      for field in _REPAIR_FIELDS]
+    else:
+        lines += ["", "## 执行说明", "", FIRST_RUN_NOTES]
+        if hints:
+            lines += ["", "## 实施线索", ""]
+            lines += [f"{number}. {text}" for number, text in enumerate(hints, 1)]
     return "\n".join(lines) + "\n"
 
 
@@ -212,7 +296,8 @@ def execute(task: dict, *, flow_root: Path, timeout: float | None = None,
     problems = preflight(task)
     if not problems["ok"]:
         raise ExecutorError("executor preflight failed: " + "; ".join(problems["errors"]))
-    delegation = build_delegation(contracts.load_contract("executor"), task)
+    delegation = build_delegation(contracts.load_contract("executor"), task,
+                                  hints=task.get("implementation_hints"))
     run_dir = state.create_run(
         flow_root, workflow_id=task["workflow_id"], host=task["host"], role="executor",
         unit_id=task["unit_id"], repo=task["repo"], worktree=task["worktree"],
@@ -260,8 +345,8 @@ def _manifest_binding(manifest: dict) -> dict:
     return binding
 
 
-def _last_session(run_dir: Path, attempts: list[dict]) -> str | None:
-    """Read result_data["session_id"] of the highest-numbered attempt; None when absent."""
+def _last_attempt_result(run_dir: Path, attempts: list[dict]) -> tuple[int, dict] | None:
+    """Return (attempt_number, result_data) of the highest-numbered attempt; None when absent."""
     if not attempts:
         return None
     last = max(attempts, key=lambda item: item["n"])
@@ -272,8 +357,7 @@ def _last_session(run_dir: Path, attempts: list[dict]) -> str | None:
         result_data = json.loads(result_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ExecutorError(f"cannot read last attempt result: {exc}") from exc
-    session = result_data.get("session_id") if isinstance(result_data, dict) else None
-    return session if isinstance(session, str) and session.strip() else None
+    return (last["n"], result_data) if isinstance(result_data, dict) else None
 
 
 def repair(task: dict, run_dir: Path, *, timeout: float | None = None,
@@ -292,14 +376,25 @@ def repair(task: dict, run_dir: Path, *, timeout: float | None = None,
         raise ExecutorError(
             "run mismatch: repair refuses runs from another executor unit, branch or worktree")
     run_dir = Path(run_dir)
-    session = _last_session(run_dir, record["attempts"])
+    found = _last_attempt_result(run_dir, record["attempts"])
+    session = None
+    if found:
+        candidate = found[1].get("session_id")
+        session = candidate if isinstance(candidate, str) and candidate.strip() else None
     if not session:
         raise ExecutorError("no session to resume; refusing to start a new session")
     if record["status"].get("state") not in _REPAIR_STATES:
         raise ExecutorError(
             f"repair requires a finished or failed run, got {record['status'].get('state')!r}")
+    context = task.get("repair_context")
+    problems = _repair_context_errors(context)
+    if problems:
+        raise ExecutorError("repair_context rejected: " + "; ".join(problems))
     binding = _manifest_binding(manifest)
-    delegation = build_delegation(contracts.load_contract("executor"), task)
+    commit = found[1].get("commit")
+    target = f"单元 {task['unit_id']}、尝试 {found[0]}、被检提交 {commit if commit else '无'}"
+    delegation = build_delegation(contracts.load_contract("executor"), task,
+                                  repair_context=context, repair_target=target)
     attempt = state.start_attempt(run_dir, {"task": dict(task), "delegation": delegation})
     prefix = runner.resolve_cli(binding["cli"], explicit=cli_path)
     argv = build_repair_command(prefix, binding, session, attempt / "report.md")
