@@ -145,16 +145,18 @@ class CommandTests(unittest.TestCase):
                                 "-C", str(worktree), "--json", "-o", str(output), "-"])
 
     def test_repair_command_resumes_with_identical_triple(self):
-        """build_repair_command:resume+session 且三参数与首次一致,结尾仍是 stdin 占位。"""
+        """build_repair_command:binding 旗标在 resume 子命令之前(0.180.0 实测形态),三参数与首次一致。"""
         worktree, output = Path("C:/wt"), Path("C:/out/report.md")
         first = codex.build_first_command(["codex"], BINDING, worktree, output)
         repair = codex.build_repair_command(["codex"], BINDING, "sess-9", output)
-        self.assertEqual(repair, ["codex", "exec", "resume", "sess-9", "-p", "glm",
-                                  "-m", "glm-5.3-flash", "--effort", "max",
+        self.assertEqual(repair, ["codex", "exec", "-p", "glm", "-m", "glm-5.3-flash",
+                                  "--effort", "max", "resume", "sess-9",
                                   "--json", "-o", str(output), "-"])
         self.assertNotIn("-C", repair)
+        # binding 旗标必须先于子命令(resume 后给 -p 即被拒),三参数与首次一致
         self.assertEqual([repair[repair.index(f) + 1] for f in ("-p", "-m", "--effort")],
                          [first[first.index(f) + 1] for f in ("-p", "-m", "--effort")])
+        self.assertLess(repair.index("--effort"), repair.index("resume"))
 
 
 class DelegationTests(unittest.TestCase):
@@ -694,9 +696,9 @@ class RepairTests(ExecutorTestCase):
         self.assertEqual(second["commit"], git(repo, "rev-parse", "HEAD"))
         args1 = json.loads(argv1.read_text(encoding="utf-8"))
         args2 = json.loads(argv2.read_text(encoding="utf-8"))
-        self.assertEqual(args2[:3], ["exec", "resume", "sess-u6"])
+        self.assertEqual(args2[:2], ["exec", "-p"])
+        self.assertEqual(args2[args2.index("resume") + 1], "sess-u6")
         self.assertEqual(args2[-1], "-")
-        self.assertEqual(args2[args2.index("-p") + 1], "glm")
         self.assertEqual([args2[args2.index(f) + 1] for f in ("-p", "-m", "--effort")],
                          [args1[args1.index(f) + 1] for f in ("-p", "-m", "--effort")])
         self.assertNotIn("rogue", " ".join(args2))

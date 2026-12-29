@@ -65,10 +65,17 @@ def build_first_command(prefix: list[str], binding: dict, worktree, output) -> l
 
 
 def build_repair_command(prefix: list[str], binding: dict, session_id, output) -> list[str]:
-    """Frozen argv for resuming a session: same profile/model/reasoning as the first run."""
-    return [*prefix, "exec", "resume", session_id,
+    """Frozen argv for resuming a session: same binding triple as the first run.
+
+    0.180.0 实测:binding 旗标(-p/-m/--effort)必须放在 resume 子命令之前
+    (exec 层旗标);resume 子命令只认 --json/-o 与会话参数,子命令后给 -p 直接
+    "unexpected argument" 拒绝。profile 上下文缺失时 resume 以默认 provider 校验
+    会话记录,报 "model provider no longer configured" 拒绝续接。
+    """
+    return [*prefix, "exec",
             "-p", binding["profile"], "-m", binding["model"],
             "--effort", binding["reasoning"],
+            "resume", session_id,
             "--json", "-o", str(output), "-"]
 
 
