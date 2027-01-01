@@ -73,10 +73,27 @@ def check_knowledge(root: Path, plugins: set[str]) -> list[str]:
     return errors
 
 
-def check_frontmatter(plugins: Path) -> list[str]:
+def git_ignored_names(root: Path) -> set[str]:
+    """被 .gitignore 忽略的顶层目录不属发布物（本地私有目录如 family-skills），门禁跳过。"""
+    dirs = [d.name for d in root.iterdir() if d.is_dir()]
+    if not dirs:
+        return set()
+    prefix = root.relative_to(ROOT).as_posix()
+    result = subprocess.run(
+        ["git", "check-ignore", "--stdin"],
+        cwd=ROOT, input=("\n".join(f"{prefix}/{d}" for d in dirs) + "\n").encode(), capture_output=True,
+    )
+    if result.returncode not in (0, 1):
+        return set()  # git 异常时不过滤，宁可误报不可漏报
+    return {line.removeprefix(f"{prefix}/") for line in result.stdout.decode().splitlines() if line}
+
+
+def check_frontmatter(plugins: Path, ignored_names: set[str]) -> list[str]:
     """Check metadata is a mapping in every shipped SKILL.md, including nested ones the hosts also register."""
     errors: list[str] = []
     for skill in sorted(plugins.glob("*/skills/**/SKILL.md")):
+        if skill.relative_to(plugins).parts[0] in ignored_names:
+            continue
         front = re.match(r"^---\n(.*?)\n---\n", skill.read_text(encoding="utf-8"), re.DOTALL)
         if front:
             # Codex 把 metadata 反序列化为结构体：字符串或序列会让整份技能被拒载，只放行块状（行内留空）与流式（{ 开头）映射
@@ -143,9 +160,10 @@ def validate() -> list[str]:
                     require(commit.returncode == 0 and '"additionalContext"' in commit.stdout, "hook must remind on git commit", errors)
 
     errors.extend(check_knowledge(ROOT, {entry["name"] for entry in codex_market["plugins"]}))
-    errors.extend(check_frontmatter(ROOT / "plugins"))
+    ignored_names = git_ignored_names(ROOT / "plugins")
+    errors.extend(check_frontmatter(ROOT / "plugins", ignored_names))
     require((PLUGIN / "skills/reconcile/scripts/inventory.py").is_file(), "reconcile inventory missing", errors)
-    plugin_dirs = sorted(d for d in (ROOT / "plugins").iterdir() if d.is_dir())
+    plugin_dirs = sorted(d for d in (ROOT / "plugins").iterdir() if d.is_dir() and d.name not in ignored_names)
     require({d.name for d in plugin_dirs} == {e["name"] for e in claude_market["plugins"]}, "Claude marketplace entries and plugin dirs differ", errors)
     require({d.name for d in plugin_dirs} == {e["name"] for e in codex_market["plugins"]}, "Codex marketplace entries and plugin dirs differ", errors)
     for plugin_dir in plugin_dirs:

@@ -44,12 +44,13 @@ MARKET = "rulertu-flow"
 # 致主工作站把存量误判为新增，随后恢复——改基线前先确认每台跑 verify 的机器
 # 的实际报错集合。secret-skills 条目于 2027-01-01 移除：主工作站已删该目录
 # （verify 实测报错消失），另一机器 2026-11-17 起亦无，无机器再产出该报错。
+# family-skills 三条（marketplace differ ×2 + manifest missing）于 2027-01-01
+# 移除：validate_repo.py 门禁改为跳过 .gitignore 忽略的目录（family-skills 为
+# 本地私有技能目录，不属发布物），主工作站门禁实测 passed，负向测试确认未
+# 登记插件仍会被抓。前提：所有跑 verify 的机器须同步拉取本次 validate_repo.py
+# 修复——旧脚本在该目录在场时仍报这三条，配新基线会误判为新增报错。
 # 机器实际报错少于基线时得到"基线报错消失"WARN，属预期而非 FAIL。
-GATE_BASELINE: set[str] = {
-    "ERROR: Claude marketplace entries and plugin dirs differ",
-    "ERROR: Codex marketplace entries and plugin dirs differ",
-    "ERROR: manifest missing: family-skills",
-}
+GATE_BASELINE: set[str] = set()
 
 FAILS: list[str] = []
 WARNS: list[str] = []
