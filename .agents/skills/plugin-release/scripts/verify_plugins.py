@@ -3,7 +3,7 @@
 
 在 `zcode plugins update` 之后运行，对 rulertu-flow 市场插件做四项检查并输出汇总：
 
-1. 仓库门禁    ：scripts/validate_repo.py 除 4 条存量 ERROR（family-skills/secret-skills
+1. 仓库门禁    ：scripts/validate_repo.py 除 3 条存量 ERROR（family-skills
                  本地未上架目录所致）外零新增；
 2. 版本一致    ：`zcode plugins list --json` 中各插件 version == 仓库 manifest version；
 3. 内容一致    ：以 `git ls-files` 为基准（未追踪文件不参与），仓库工作区与
@@ -37,16 +37,18 @@ VALIDATE = ROOT / "scripts" / "validate_repo.py"
 CACHE = Path.home() / ".zcode" / "cli" / "plugins" / "cache" / "rulertu-flow"
 MARKET = "rulertu-flow"
 
-# validate_repo.py 的存量基线（family-skills / secret-skills 本地目录未登记
-# marketplace 所致，长期存在且与本技能无关；见 memory 与 CHANGELOG 2.10.1 条目）。
-# 两目录为 .gitignore 本地目录、不随 git 同步：主工作站仍在，4 条报错为存量；
-# 2026-11-17 另一机器删目录后曾清空基线（6cb29bf），致主工作站把存量误判为
-# 新增，现恢复。目录已删的机器会得到"基线报错消失"WARN，属预期而非 FAIL。
+# validate_repo.py 的存量基线（family-skills 本地目录未登记 marketplace 所致，
+# 长期存在且与本技能无关；见 memory 与 CHANGELOG 2.10.1 条目）。
+# 该目录为 .gitignore 本地目录、不随 git 同步：主工作站保留 family-skills，
+# 3 条报错为存量。历史教训：2026-11-17 另一机器删目录后曾清空基线（6cb29bf），
+# 致主工作站把存量误判为新增，随后恢复——改基线前先确认每台跑 verify 的机器
+# 的实际报错集合。secret-skills 条目于 2027-01-01 移除：主工作站已删该目录
+# （verify 实测报错消失），另一机器 2026-11-17 起亦无，无机器再产出该报错。
+# 机器实际报错少于基线时得到"基线报错消失"WARN，属预期而非 FAIL。
 GATE_BASELINE: set[str] = {
     "ERROR: Claude marketplace entries and plugin dirs differ",
     "ERROR: Codex marketplace entries and plugin dirs differ",
     "ERROR: manifest missing: family-skills",
-    "ERROR: manifest missing: secret-skills",
 }
 
 FAILS: list[str] = []
