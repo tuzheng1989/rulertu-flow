@@ -1,10 +1,12 @@
 """Generic CLI process primitives shared by role dispatchers.
 
 resolve_cli locates a shell-free executable (explicit path, native install or
-npm wrapper), run_events runs a command with delegation text on stdin while
-capturing the event stream and stderr, and probe_cli reports the version
-behind a resolved prefix. Model/profile/role argument assembly stays with the
-callers (codex_exec and the planner/executor dispatchers), never here.
+npm wrapper; the codex wrapper takes its node from RULERTU_CODEX_NODE when
+set, else the first node on PATH), run_events runs a command with delegation
+text on stdin while capturing the event stream and stderr, and probe_cli
+reports the version behind a resolved prefix. Model/profile/role argument
+assembly stays with the callers (codex_exec and the planner/executor
+dispatchers), never here.
 """
 from __future__ import annotations
 
@@ -54,7 +56,15 @@ def resolve_cli(name: str, *, explicit: str | None = None, platform_name: str | 
         package, entry, needs_node = _NPM_WRAPPERS[name]
         entrypoint = Path(wrapper).parent / "node_modules" / package / entry
         node = None
-        if needs_node:
+        override = os.environ.get("RULERTU_CODEX_NODE") if name == "codex" else None
+        if override:
+            # 双架构共存机(Windows ARM64 装了 x64 codex 平台包)无法靠 PATH 首个 node 启动:
+            # 指定了就用,找不到即抛 RunError,不回退 PATH。
+            override_path = Path(override)
+            if not override_path.is_file():
+                raise RunError(f"RULERTU_CODEX_NODE not found: {override}")
+            node = str(override_path)
+        elif needs_node:
             node = shutil.which("node.exe") or shutil.which("node")
         if node and entrypoint.is_file():
             return [node, str(entrypoint)]
@@ -205,6 +215,13 @@ def probe_cli(prefix: list[str], *, timeout: float = 15) -> dict:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"argv": argv, "version": None, "error": str(exc)}
+    # 退出码非 0 一律报错:崩溃页脚里的版本样式数字串(如 Node.js v24.12.0)不是 CLI 版本。
+    if completed.returncode != 0:
+        return {
+            "argv": argv,
+            "version": None,
+            "error": f"probe failed with exit code {completed.returncode}",
+        }
     match = re.search(r"\d+\.\d+[^\s]*", f"{completed.stdout}\n{completed.stderr}")
     if match:
         return {"argv": argv, "version": match.group(0), "error": None}

@@ -15,7 +15,9 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 
 单元状态以 GitHub Issues 票的开关为准（issue tracker 约定见仓库 AGENT.md）：用户确认开工后，每单元一张票，票正文含单元图五项。跨会话恢复时先列未关票，从中断处继续，不依赖会话记忆。
 
-## 代理调用
+## 代理调用（按名派发，显式回退）
+
+默认按下方「跨宿主模式」的绑定表派发；仅当用户明说「按名派发」或「不用跨宿主」时使用本节。「委派单先落盘再派发」「派发前机械自检」两条纪律随本路径保留。
 
 - 宿主有 `subagents:planner` / `subagents:executor` / `subagents:auditor` 时按名派发，封装自带角色契约；同时派发的 executor 上限 3 个。
 - 对每个缺少封装的角色，先运行 `python "<脚本绝对路径>" <角色>`（POSIX 可用 `python3`）。将[契约读取脚本](../../scripts/read_role.py)相对本 SKILL.md 所在目录解析成绝对路径，角色取 `planner`、`executor` 或 `auditor`。仅在退出码为 0 且拿到完整正文后，将 stdout 全文与本次委派一起注入通用子代理。其余可用封装仍按名直调。
@@ -25,11 +27,11 @@ description: 用 planner/executor/auditor 三个子代理并发实施一份已�
 - **委派单先落盘再派发**：三类委派（planner 拆解、executor 实施、auditor 评审）的完整委派单先写入 `.flow/delegations/<单元编号或角色>.md`，Agent 的 prompt 只写该文件路径与一句执行指令——长文本不经模型生成通道，杜绝截断与转写污染（真实案例：kyros-observer 的 T4 委派仅 922 字符即截断、worktree 路径被上下文词污染成 `C:\接缝tuzhe`，executor 拿到残缺指令）。
 - **派发前机械自检**：对落盘委派跑 `python ../../scripts/check_delegation.py <委派文件> --unit <编号> --worktree <worktree路径> --profile <planner|executor|auditor>`（相对本 SKILL.md 所在目录解析），校验非空、篇幅下限（防截断）、单元编号、worktree 路径与该角色的字段行锚点（executor：`判分命令:` / `验收标准:` / `文件边界:`）；不通过即修正重检，不带病派发。prompt 自身仍应一眼扫过——它是唯一不经自检的部分。
 
-显式启用跨宿主模式时，三角色改按下方「跨宿主模式」派发；未启用时以上按名派发行为不变。
+三角色默认按下方「跨宿主模式」派发；用户明说「按名派发」或「不用跨宿主」时才改按上方「代理调用」的按名回退执行。
 
-## 跨宿主模式（显式启用）
+## 跨宿主模式
 
-用户明确要求跨宿主模式时才进入本节，三角色按插件绑定表（`references/bindings.toml`）派发，以下规则优先于按名派发与通用子代理回退。宿主指启动本次工作流的主会话，委派时显式传入 `zcode`、`claude-code` 或 `codex`。角色绑定：Planner 统一 Claude Code CLI `opus`（指 CLI 的模型参数名，其底层路由由宿主环境配置决定——实测本机路由至 glm-5.4，属用户设计；插件只核对参数传入并回读实际模型，不判定路由）；Executor 统一 Codex CLI `glm` / `glm-5.3-flash` / `max`（codex 事件流暂无模型回读字段）；Auditor 为宿主原生独立会话（ZCode `glm-5.4/max`、Claude Code `opus` 不指定推理档、Codex `gpt-6.3-astra/high`），不建设 ZCode CLI 适配器。
+默认派发方式：三角色按插件绑定表（`references/bindings.toml`）派发，以下规则优先于按名派发与通用子代理回退。跨宿主不可用（CLI 解析失败、profile 缺失、委派校验不通过等退出码 2 情形）时停下逐项报告，由用户决定是否改用按名派发，不静默降级；默认模式下 Auditor 也经 `prepare` 与 `record` 走一遍（宿主原生独立会话），不再不经记录直接派发。宿主指启动本次工作流的主会话，委派时显式传入 `zcode`、`claude-code` 或 `codex`。角色绑定：Planner 统一 Claude Code CLI `opus`（指 CLI 的模型参数名，其底层路由由宿主环境配置决定——实测本机路由至 glm-5.4，属用户设计；插件只核对参数传入并回读实际模型，不判定路由）；Executor 统一 Codex CLI `glm` / `glm-5.3-flash` / `max`（codex 事件流暂无模型回读字段）；Auditor 为宿主原生独立会话（ZCode `glm-5.4/max`、Claude Code `opus` 不指定推理档、Codex `gpt-6.3-astra/high`），不建设 ZCode CLI 适配器。
 
 入口为插件级脚本 `agent.py`（相对本 SKILL.md `../../scripts/agent.py`），命令以仓库根为工作目录，Windows 用 `python`、POSIX 用 `python3`：
 

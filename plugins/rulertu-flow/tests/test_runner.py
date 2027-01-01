@@ -52,12 +52,40 @@ class ResolveCliTests(unittest.TestCase):
             self.assertEqual(runner.resolve_cli("codex", platform_name="nt"), [str(exe)])
 
     def test_windows_codex_wrapper_resolves_node_entry(self):
+        """RULERTU_CODEX_NODE 未设时 node 取自 which(默认回退)。"""
         wrapper, node = self.write("npm/codex.cmd"), self.write("node/node.exe")
         entry = self.write("npm/node_modules/@openai/codex/bin/codex.js")
         table = {"codex.exe": None, "codex.com": None, "codex.cmd": str(wrapper),
                  "node.exe": str(node), "node": None}
-        with self.which_table(**table):
+        with mock.patch.dict(os.environ), self.which_table(**table):
+            os.environ.pop("RULERTU_CODEX_NODE", None)
             self.assertEqual(runner.resolve_cli("codex", platform_name="nt"), [str(node), str(entry)])
+
+    def test_codex_node_env_override_wins_without_path_lookup(self):
+        """RULERTU_CODEX_NODE 指定时直接使用,不取 PATH 上第一个 node(本机 arm64 node 回归钉子)。"""
+        wrapper = self.write("npm/codex.cmd")
+        entry = self.write("npm/node_modules/@openai/codex/bin/codex.js")
+        decoy = self.write("path-node/node.exe")
+        override = self.write("node-x64/node.exe")
+        table = {"codex.exe": None, "codex.com": None, "codex.cmd": str(wrapper),
+                 "node.exe": str(decoy), "node": None}
+        with mock.patch.dict(os.environ, {"RULERTU_CODEX_NODE": str(override)}), \
+                self.which_table(**table):
+            self.assertEqual(runner.resolve_cli("codex", platform_name="nt"),
+                             [str(override), str(entry)])
+
+    def test_codex_node_env_override_missing_raises_without_fallback(self):
+        """RULERTU_CODEX_NODE 指向不存在的路径时抛 RunError,不回退 PATH。"""
+        wrapper = self.write("npm/codex.cmd")
+        entry = self.write("npm/node_modules/@openai/codex/bin/codex.js")
+        node = self.write("node/node.exe")
+        table = {"codex.exe": None, "codex.com": None, "codex.cmd": str(wrapper),
+                 "node.exe": str(node), "node": None}
+        with mock.patch.dict(os.environ, {"RULERTU_CODEX_NODE": str(self.root / "missing" / "node.exe")}), \
+                self.which_table(**table):
+            with self.assertRaises(runner.RunError) as failure:
+                runner.resolve_cli("codex", platform_name="nt")
+        self.assertIn("RULERTU_CODEX_NODE", str(failure.exception))
 
     def test_windows_claude_wrapper_resolves_native_exe_without_node(self):
         wrapper = self.write("npm/claude.cmd")
@@ -172,6 +200,15 @@ class ProbeCliTests(unittest.TestCase):
         result = runner.probe_cli([sys.executable, "-c", code])
         self.assertEqual(result["version"], "2.10-beta")
         self.assertIsNone(result["error"])
+
+    def test_nonzero_exit_sets_error_even_with_version_like_output(self):
+        """退出码非 0 必须报 error,崩溃页脚里的数字串不得当版本(Node 崩溃页脚回归钉子)。"""
+        code = ("import sys; sys.stderr.write('Missing optional dependency @openai/codex-win32-arm64\\n'); "
+                "sys.stderr.write('Node.js v24.12.0\\n'); sys.exit(1)")
+        result = runner.probe_cli([sys.executable, "-c", code])
+        self.assertIsNone(result["version"])
+        self.assertTrue(result["error"])
+        self.assertNotIn("24.12.0", result["error"])
 
     def test_unparsable_output_sets_error(self):
         code = "import sys; sys.stdout.write('nothing numeric\\n')"

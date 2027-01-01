@@ -107,6 +107,22 @@ class DoctorTests(CliTestCase):
                          ("native", "glm-5.4", None))
         self.assertTrue(all(entry["contract"]["ok"] for entry in report["roles"].values()))
 
+    def test_doctor_reports_error_when_wrapper_probe_crashes(self):
+        """退出码非 0 时 Node 崩溃页脚的版本号不得被当成 CLI 版本(必须报 error)。"""
+        crasher = self.repo / "crash-cli.py"
+        crasher.write_text(
+            "import sys; sys.stderr.write('Error: Missing optional dependency @openai/codex-win32-arm64\\n'); "
+            "sys.stderr.write('Node.js v24.12.0\\n'); sys.exit(1)", encoding="utf-8")
+        with mock.patch.object(agent.runner, "resolve_cli", return_value=[sys.executable, str(crasher)]):
+            code, output = self.invoke(["doctor", "--host", "zcode"])
+        self.assertEqual(code, 0)
+        report = json.loads(output)
+        for role in ("planner", "executor"):
+            resolved = report["roles"][role]["resolved"]
+            self.assertIsNone(resolved["version"], role)
+            self.assertTrue(resolved["error"], role)
+        self.assertNotIn("24.12.0", output)
+
     def test_doctor_refuses_unknown_host_before_any_probe(self):
         with self.assertRaises(SystemExit):
             agent.main(["doctor", "--host", "cursor"])
